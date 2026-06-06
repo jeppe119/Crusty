@@ -135,3 +135,27 @@ invoke logging; `device-unavailable`→`lastError`). Deferred MEDIUM/LOW below.
 - **[LOW] `lastError` never auto-clears** — once a `load-error`/`device-unavailable`
   sets it, the alert persists across tracks. Clear on next healthy snapshot or add a
   dismiss button. `crates/crusty-gui/src/routes/+page.svelte`.
+
+## From the Phase 3.3a `rust-reviewer` pass (playback orchestrator wiring)
+
+- **[LOW] Silent mutex poison recovery** — `with_playback` recovers a poisoned
+  controller lock via `unwrap_or_else(|e| e.into_inner())` (correct for liveness),
+  but swallows the fact a panic occurred. Add a log on the recovery branch once
+  crusty-gui gains a logging dep (no `tracing` dep today).
+  `crates/crusty-gui/src-tauri/src/state.rs` (`with_playback`).
+
+- **[LOW] Redundant `PersistenceService::new()` per cache write** — the download
+  poller constructs a fresh `PersistenceService` on every dirty-cache flush instead
+  of reusing the controller's instance. Correct (only the poller writes the cache
+  file) but wasteful; runs off-thread in `spawn_blocking` so impact is negligible.
+  `crates/crusty-gui/src-tauri/src/lib.rs` (`spawn_download_poller`).
+
+- **[LOW] One completion drained per 100ms poll tick** — `poll_downloads` handles a
+  single `poll_completion()` result per tick (≤10/s). If several downloads finish in
+  one window they drain at 1/tick. Latency-only, not correctness. Consider a
+  `while let Some(..)` drain loop if burst-completion latency ever matters.
+  `crates/crusty-gui/src-tauri/src/playback.rs` (`poll_downloads`).
+
+- **[LOW] Poller cadence pauses during cache write** — `spawn_blocking(...).await` in
+  the poll loop means the 100ms cadence stalls while the cache file is written.
+  Harmless for a warm-start hint. `crates/crusty-gui/src-tauri/src/lib.rs`.

@@ -23,6 +23,8 @@ use crate::state::AppState;
 const SNAPSHOT_EVENT: &str = "snapshot";
 /// Event name carrying discrete [`AudioEventDto`]s to the frontend.
 const AUDIO_EVENT: &str = "audio-event";
+/// How often the download poller checks for completed downloads.
+const POLL_INTERVAL_MS: u64 = 100;
 
 /// Build and run the Tauri application.
 ///
@@ -34,7 +36,6 @@ const AUDIO_EVENT: &str = "audio-event";
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
-        .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             commands::audio::toggle_pause,
             commands::audio::pause,
@@ -46,7 +47,21 @@ pub fn run() {
             commands::audio::get_snapshot,
         ])
         .setup(|app| {
+            // Build state inside setup() — the controller's status sink needs an
+            // AppHandle. Manage it BEFORE spawning any task that resolves
+            // `app.state::<AppState>()`.
+            let state = AppState::build(app.handle()).map_err(|e| -> Box<dyn std::error::Error> {
+                format!("failed to build app state: {e}").into()
+            })?;
+            app.manage(state);
+
             spawn_engine_bridges(app.handle());
+            spawn_download_poller(app.handle());
+
+            // Restore the previous session's track/volume (best-effort).
+            app.state::<AppState>()
+                .with_playback(|pb| pb.try_resume_playback());
+
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -73,19 +88,57 @@ fn spawn_engine_bridges(app: &tauri::AppHandle) {
         }
     });
 
-    // Discrete events: forward each one. On `Lagged` (subscriber fell behind),
-    // skip the missed events — the snapshot stream already reflects current
-    // state, so no correctness is lost.
+    // Discrete events: forward each one to the UI, and additionally drive the
+    // orchestrator on `TrackEnded` (auto-advance). On `Lagged` (subscriber fell
+    // behind), skip the missed events — the snapshot stream already reflects
+    // current state, so no correctness is lost.
     let evt_app = app.clone();
     tauri::async_runtime::spawn(async move {
+        use crusty_core::AudioEvent;
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match event_rx.recv().await {
                 Ok(event) => {
                     let _ = evt_app.emit(AUDIO_EVENT, AudioEventDto::from(&event));
+                    if matches!(event, AudioEvent::TrackEnded) {
+                        evt_app
+                            .state::<AppState>()
+                            .with_playback(|pb| pb.on_track_ended());
+                    }
                 }
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
+            }
+        }
+    });
+}
+
+/// Spawn the download-completion poller.
+///
+/// Every [`POLL_INTERVAL_MS`] it asks the controller to route any finished
+/// download (play the pending track / surface a failure / re-spawn a retry) and
+/// to hand back a cache snapshot if the cache changed. The snapshot is written
+/// to disk **outside** the controller lock so no file I/O happens while held.
+fn spawn_download_poller(app: &tauri::AppHandle) {
+    let poll_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let interval = std::time::Duration::from_millis(POLL_INTERVAL_MS);
+        loop {
+            tokio::time::sleep(interval).await;
+
+            let snapshot = poll_app.state::<AppState>().with_playback(|pb| {
+                pb.poll_downloads();
+                pb.take_dirty_cache_snapshot()
+            });
+
+            // Persist outside the lock (best-effort; cache is a warm-start hint).
+            if let Some(cache) = snapshot {
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    if let Ok(svc) = crusty_core::PersistenceService::new() {
+                        let _ = svc.save_download_cache(&cache);
+                    }
+                })
+                .await;
             }
         }
     });

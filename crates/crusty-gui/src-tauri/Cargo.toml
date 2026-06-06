@@ -24,7 +24,7 @@ tauri-plugin-fs = "2"
 crusty-core = { path = "../../crusty-core", features = ["mpris"] }
 crusty-yt = { path = "../../crusty-yt" }
 
-tokio = { version = "1.35", features = ["rt-multi-thread", "macros", "sync"] }
+tokio = { version = "1.35", features = ["rt-multi-thread", "macros", "sync", "time"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
