@@ -1,0 +1,98 @@
+// Unit tests for the pure (non-IPC) logic branches of the runes stores.
+//
+// `$lib/ipc` is mocked so no Tauri webview is required; we only assert the
+// synchronous decision logic that doesn't depend on a backend response.
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Mock the IPC layer before importing the stores (which import it at top level).
+const invokeCommand = vi.fn();
+vi.mock('$lib/ipc', () => ({
+  invokeCommand: (...args: unknown[]) => invokeCommand(...args),
+  errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
+  NotInTauriError: class NotInTauriError extends Error {},
+}));
+
+import { queue } from './queue.svelte';
+import { feed } from './feed.svelte';
+import type { FeedTrack } from '$lib/types';
+
+beforeEach(() => {
+  invokeCommand.mockReset();
+  // Reset shared singleton state between tests.
+  queue.query = '';
+  queue.results = [];
+  queue.searching = false;
+  queue.searched = false;
+  queue.tracks = [];
+  queue.current = null;
+  queue.error = null;
+  feed.sections = [];
+  feed.expandedUrl = null;
+  feed.expandedTracks = [];
+});
+
+describe('queue.search empty-query guard', () => {
+  it('does not invoke the backend for a blank query', async () => {
+    queue.query = '   ';
+    await queue.search();
+    expect(invokeCommand).not.toHaveBeenCalled();
+    expect(queue.results).toEqual([]);
+    expect(queue.searched).toBe(false);
+  });
+
+  it('invokes search and marks searched for a real query', async () => {
+    invokeCommand.mockResolvedValueOnce([]);
+    queue.query = '  lofi beats ';
+    await queue.search();
+    expect(invokeCommand).toHaveBeenCalledWith('search', { query: 'lofi beats' });
+    expect(queue.searched).toBe(true);
+  });
+});
+
+describe('queue.isEmpty', () => {
+  it('is true with no tracks and no current track', () => {
+    expect(queue.isEmpty).toBe(true);
+  });
+
+  it('is false when a current track exists', () => {
+    queue.current = {
+      video_id: 'a',
+      title: 'A',
+      duration: 1,
+      uploader: 'u',
+      url: 'https://www.youtube.com/watch?v=a',
+      local_file: null,
+    };
+    expect(queue.isEmpty).toBe(false);
+  });
+});
+
+describe('feed.expand toggle', () => {
+  const track: FeedTrack = {
+    video_id: 'v',
+    title: 'T',
+    uploader: 'u',
+    duration: 10,
+    url: 'https://www.youtube.com/watch?v=v',
+  };
+
+  it('expands a collapsed playlist via the backend', async () => {
+    invokeCommand.mockResolvedValueOnce([track]);
+    await feed.expand('https://music.youtube.com/playlist?list=PL1');
+    expect(invokeCommand).toHaveBeenCalledWith('get_playlist_tracks', {
+      url: 'https://music.youtube.com/playlist?list=PL1',
+    });
+    expect(feed.expandedUrl).toBe('https://music.youtube.com/playlist?list=PL1');
+    expect(feed.expandedTracks).toEqual([track]);
+  });
+
+  it('collapses without a backend call when re-expanding the open playlist', async () => {
+    feed.expandedUrl = 'https://music.youtube.com/playlist?list=PL1';
+    feed.expandedTracks = [track];
+    await feed.expand('https://music.youtube.com/playlist?list=PL1');
+    expect(invokeCommand).not.toHaveBeenCalled();
+    expect(feed.expandedUrl).toBeNull();
+    expect(feed.expandedTracks).toEqual([]);
+  });
+});

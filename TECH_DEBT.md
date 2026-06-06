@@ -192,3 +192,27 @@ invoke logging; `device-unavailable`→`lastError`). Deferred MEDIUM/LOW below.
   forged on-disk selection with profile `..` resolves to the config dir (no traversal
   outside the user's own config tree). Negligible; tighten by rejecting `.`/`..`.
   `crates/crusty-yt/src/browser_auth.rs` (out of crusty-gui scope).
+
+## From the Phase 3.3b `frontend-reviewer` pass (UI layer)
+
+HIGH a11y findings (tab ARIA, playlist `aria-expanded`) were fixed in-phase. Remaining:
+
+- **[MEDIUM] Store unit-test gap** — the queue/auth/feed runes stores have no Vitest
+  coverage (only `format.ts` is tested). Pure branches worth isolating with a mocked
+  `$lib/ipc`: `queue.search()` empty-query guard, `feed.expand()` toggle-collapse,
+  `queue.isEmpty`. `crates/crusty-gui/src/lib/stores/*.svelte.ts`.
+
+- **[LOW] Search results use `ul.menu` as a layout container** — rows are
+  `li > div`, so DaisyUI's menu hover/active styling targets the wrapper, not an
+  interactive child. Cosmetic mismatch; make the row a button or use a plain `ul`.
+  `crates/crusty-gui/src/lib/components/Search.svelte`.
+
+- **[LOW] Queue `{#each}` key includes positional index** — `(t.video_id + '-' + i)`
+  forces DOM recreation for items after any insert/delete. Needs a server-assigned
+  stable `enqueue_id` on `Track` to key correctly when duplicate video_ids are allowed.
+  `crates/crusty-gui/src/lib/components/Queue.svelte`.
+
+- **[LOW] CSS-only dropdown has no Escape-to-close / `aria-expanded`** — DaisyUI v5
+  `:focus-within` dropdown can't reflect open state imperatively. Documented in the
+  component; `aria-haspopup` added. Full fix needs a JS-managed `$state<boolean>` open
+  flag. `crates/crusty-gui/src/lib/components/AccountPicker.svelte`.
