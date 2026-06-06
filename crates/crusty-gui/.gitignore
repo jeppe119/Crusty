@@ -1,0 +1,11 @@
+# Frontend
+node_modules/
+/build/
+/.svelte-kit/
+/.vite/
+
+# Tauri generated
+src-tauri/gen/
+src-tauri/target/
+
+# NOTE: bun.lock IS committed (reproducible installs) — do not ignore it.

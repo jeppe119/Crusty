@@ -1,0 +1,27 @@
+[package]
+name = "crusty-gui"
+version = "0.1.0"
+edition = "2021"
+authors = ["Newid"]
+description = "Crusty desktop GUI — Tauri v2 backend consuming crusty-core + crusty-yt"
+
+[lib]
+# The Tauri app logic lives in the lib so it can be shared (and unit-tested);
+# `main.rs` is a thin shim that calls `run()`.
+name = "crusty_gui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = "2" # 2.6.2
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] } # 2.11.2
+tauri-plugin-fs = "2"                               # 2.5.1
+
+# Shared framework-agnostic crates
+crusty-core = { path = "../../crusty-core", features = ["mpris"] }
+crusty-yt = { path = "../../crusty-yt" }
+
+tokio = { version = "1.35", features = ["rt-multi-thread", "macros", "sync"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

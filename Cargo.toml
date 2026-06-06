@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = [
+    "crates/crusty-core",
+    "crates/crusty-yt",
+    "crates/crusty-tui",
+    "crates/crusty-gui/src-tauri",
+]
 
 [profile.release]
 opt-level = 3

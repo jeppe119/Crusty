@@ -195,7 +195,19 @@ pub(crate) use crusty_yt::{MixPlaylist, PlaylistType, FeedPlaylist, FeedSection,
 
 ---
 
-## 3.1 — Scaffold `crates/crusty-gui` (Tauri v2 + Bun/SvelteKit SPA + DaisyUI v5)
+## 3.1 — Scaffold `crates/crusty-gui` (Tauri v2 + Bun/SvelteKit SPA + DaisyUI v5) — ✅ DONE
+
+> **Status: COMPLETE.** Layout: frontend at `crates/crusty-gui/`, Rust at
+> `crates/crusty-gui/src-tauri/` (workspace member). Rust GUI lib compiles (tauri
+> 2.11.2 + tray-icon + libayatana-appindicator + webkit2gtk all link). Frontend
+> installed via Bun (exact pinned versions) + builds: adapter-static SPA → `build/`
+> with `index.html` fallback, DaisyUI v5 classes compiled, svelte-heros-v2 icons
+> render, `ssr=false`-only layout. Gates green: `cargo build --workspace` +
+> `cargo test --workspace` (181), `bun run test` (Vitest jsdom, 5), `bun run check`
+> (0 errors). `SETUP.md` documents deps incl. the Arch `libayatana-appindicator`
+> (no `3`) vs Debian `libayatana-appindicator3` naming. **Note:** svelte-heros-v2 v3
+> exports icons as individual components (`import { Play } from 'svelte-heros-v2'` →
+> `<Play class="size-5" />`), NOT the `<Icon src=…/>` API. Next: **3.2 audio bridge**.
 
 **Goal:** runnable empty shell — `bun run tauri dev` opens a window rendering the
 DaisyUI-styled SPA; `cargo build --workspace` green; `bun run test` green; TUI untouched.
