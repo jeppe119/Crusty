@@ -19,10 +19,12 @@
 pub mod browser_auth;
 pub mod extractor;
 pub mod model;
+pub mod playlist;
 
 pub use browser_auth::{BrowserAccount, BrowserAuth};
 pub use extractor::{is_valid_video_id, VideoInfo, YouTubeExtractor};
 pub use model::{FeedPlaylist, FeedSection, FeedTrack, MixPlaylist, PlaylistType};
+pub use playlist::{fetch_my_mix, fetch_playlist_tracks};
 
 // Convenience re-export so consumers can name `crusty_yt::Track`.
 pub use crusty_core::Track;
