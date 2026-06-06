@@ -46,7 +46,14 @@ crusty/  (workspace)
 
 ---
 
-## 3.0 — Extract `crates/crusty-yt` (GATING, highest risk)
+## 3.0 — Extract `crates/crusty-yt` (GATING, highest risk) — ✅ DONE
+
+> **Status: COMPLETE.** 6 steps shipped on `feature/crusty-gui`. crusty-yt holds
+> model/extractor/browser_auth/feed/playlist; TUI consumes via glob re-export
+> shims. 181 tests preserved (73 tui + 78 core + 30 crusty-yt), green on default
+> and `--no-default-features`. Dep tree verified free of ratatui/crossterm/tauri.
+> clippy clean (one pre-existing lint logged). rust-reviewer: no CRITICAL/HIGH;
+> 9 MEDIUM/LOW logged to `TECH_DEBT.md`. Next: **3.1 scaffold crusty-gui**.
 
 **Goal:** move YouTube extraction/auth/feed/playlist + their data DTOs into a
 shared crate, leaving thin re-export shims so `crate::youtube::*` and

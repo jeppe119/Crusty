@@ -1,8 +1,9 @@
 # Crusty Architecture
 
 Crusty is a Cargo **workspace**. Framework-agnostic logic lives in `crusty-core`;
-the terminal UI lives in `crusty-tui`. A future desktop GUI (`crusty-gui`, Tauri)
-and MPRIS/tray integration are designed to consume the same core.
+the shared YouTube layer lives in `crusty-yt`; the terminal UI lives in
+`crusty-tui`. A future desktop GUI (`crusty-gui`, Tauri) and MPRIS/tray
+integration are designed to consume the same core + yt crates.
 
 ```
 crusty/                          (workspace root)
@@ -15,9 +16,17 @@ crusty/                          (workspace root)
 │   │       ├── download.rs      DownloadManager (yt-dlp, rate-limited, cached)
 │   │       ├── persistence.rs   PersistenceService, PlaybackState, write_atomic
 │   │       └── engine/          AudioEngine (thread-backed, Send+Sync handle)
-│   └── crusty-tui/              ratatui/crossterm UI → consumes crusty-core
-│       └── src/ui, youtube, services/{feed,playlist,cache_store}, main.rs
-└── (crates/crusty-gui/          FUTURE: Tauri backend → consumes crusty-core)
+│   ├── crusty-yt/               YouTube layer — deps crusty-core; NO ratatui/tauri
+│   │   └── src/
+│   │       ├── model.rs         MixPlaylist, PlaylistType, FeedPlaylist/Section/Track
+│   │       ├── extractor.rs     VideoInfo, YouTubeExtractor::search (yt-dlp)
+│   │       ├── browser_auth.rs  BrowserAccount, BrowserAuth (cookie detection)
+│   │       ├── feed.rs          FeedError, fetch_* (YT Music feed scraping)
+│   │       └── playlist.rs      fetch_playlist_tracks, fetch_my_mix
+│   └── crusty-tui/              ratatui/crossterm UI → consumes crusty-core + crusty-yt
+│       └── src/ui, youtube*, services/{feed*,playlist*,cache_store}, main.rs
+│                                (* = thin re-export shims over crusty-yt)
+└── (crates/crusty-gui/          FUTURE: Tauri backend → consumes crusty-core + crusty-yt)
 ```
 
 ## The audio engine contract (`crusty_core::engine`)
@@ -131,10 +140,14 @@ See `themes/matugen/README.md`.
   restore via a tray **right-click menu** item (Linux libappindicator does not fire
   tray left-click). Tray appears in Waybar's `tray` (SNI) module. Consumes the
   matugen CSS above.
-- **`crates/crusty-yt` (prerequisite for the GUI):** the YouTube search/feed/
-  playlist/auth logic currently lives in `crusty-tui` (`youtube/*`, `services/feed.rs`,
-  `services/playlist.rs`). The GUI can't search/play without it, so it must be
-  extracted into a shared crate (depends on `crusty-core` for `Track`; no
-  `ratatui`/`tauri`) before the GUI search UI is built.
+- **`crates/crusty-yt` (DONE — Phase 3.0):** the YouTube search/feed/playlist/auth
+  logic was extracted out of `crusty-tui` into this shared crate (depends on
+  `crusty-core` for `Track`; no `ratatui`/`tauri`, verified absent from the dep
+  tree). The TUI consumes it via thin re-export shims at the historical paths
+  (`youtube/{extractor,browser_auth}`, `services/{feed,playlist}`). `cookie_config`
+  is the `Option<(bool, String)>` tuple; the sync `fetch_*` fns are wrapped in
+  `spawn_blocking` by the consumer; `extractor::search` is the only async fn.
+  `CacheStore<Vec<FeedSection>>` stays TUI-local (caching infra, not YT logic).
 
-See `CRUSTY_CORE_EXTRACTION_PLAN.md` for the phased history of this refactor.
+See `CRUSTY_CORE_EXTRACTION_PLAN.md` for the core-extraction history and
+`CRUSTY_GUI_IMPLEMENTATION_PLAN.md` for the Phase 3 GUI plan.
