@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # Verified versions (2026): tauri 2.11.2, tauri-build 2.6.2, tauri-plugin-fs 2.5.1.
 # cargo resolves the latest 2.x patch; majors fixed.
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }

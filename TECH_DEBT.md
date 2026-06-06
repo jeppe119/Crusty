@@ -101,3 +101,37 @@ mid-extraction. See `CRUSTY_GUI_IMPLEMENTATION_PLAN.md` §3.0.
 - **[LOW] Non-uniform crate-root re-exports** — `playlist::*` fns re-exported at
   crate root but `feed::*` fns are not (reached via `crusty_yt::feed::*`). Tighten
   for a uniform root API. `crates/crusty-yt/src/lib.rs`.
+
+## From the Phase 3.2 reviews (GUI audio bridge — rust-reviewer + frontend-reviewer)
+
+CRITICAL/HIGH fixed in-phase (`$effect` cleanup; transport `aria-label`s; dev-mode
+invoke logging; `device-unavailable`→`lastError`). Deferred MEDIUM/LOW below.
+
+- **[MEDIUM] Volume IPC not debounced** — `PlayerBar` `oninput`→`setVolume`→`invoke('set_volume')`
+  fires per input event (≈100/s on fast drags). The optimistic `$state` update should
+  stay immediate; only the `invoke` should be debounced (~50ms) inside `setVolume`.
+  `crates/crusty-gui/src/lib/{components/PlayerBar.svelte,stores/player.svelte.ts}`.
+
+- **[MEDIUM] Seek slider snap-back after commit** — `onSeekCommit` sets `seeking=null`
+  before the backend snapshot confirms, so the thumb briefly jumps to the stale
+  position. Hold a `pendingSeek` until the next snapshot supersedes it (clear via a
+  `$effect` tracking `position_secs` when not dragging). `PlayerBar.svelte`.
+
+- **[MEDIUM] Unvalidated IPC snapshot payload** — `listen<Snapshot>('snapshot')` assigns
+  raw JSON to typed `$state` with no runtime shape check; a Rust DTO drift yields a
+  partial object + silent `NaN` in derived getters. Add a minimal guard (or Zod
+  `safeParse`). `crates/crusty-gui/src/lib/stores/player.svelte.ts`.
+
+- **[MEDIUM] Initial snapshot emit in `setup` is dropped** — `lib.rs` emits the first
+  snapshot before the webview's `listen` exists, so it lands in the void; first paint
+  is actually guaranteed by `get_snapshot`. Either drop the emit (rely on get_snapshot)
+  or add a frontend `ready` event the backend replies to. `crates/crusty-gui/src-tauri/src/lib.rs`.
+
+- **[LOW] Swallowed emit failures (backend)** — snapshot + `audio-event` emits use
+  `let _ = ...`; for discrete events (esp. `LoadError`) a failed emit silently loses a
+  user-facing error. Add a `debug!` on the event-emit failure path.
+  `crates/crusty-gui/src-tauri/src/lib.rs`.
+
+- **[LOW] `lastError` never auto-clears** — once a `load-error`/`device-unavailable`
+  sets it, the alert persists across tracks. Clear on next healthy snapshot or add a
+  dismiss button. `crates/crusty-gui/src/routes/+page.svelte`.

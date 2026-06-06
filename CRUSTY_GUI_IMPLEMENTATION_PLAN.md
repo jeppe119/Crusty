@@ -304,7 +304,18 @@ DaisyUI v5 + svelte-heros-v2 (Heroicons) + Vitest + @testing-library/svelte.**
 
 ---
 
-## 3.2 — Audio commands + events bridge
+## 3.2 — Audio commands + events bridge — ✅ DONE
+
+> **Status: COMPLETE.** Rust: `AppState{engine}` managed; 8 transport commands via
+> `controller()`; `dto.rs` (`SnapshotDto`/`AudioEventDto` + `From`, 7 unit tests);
+> `setup()` spawns watch→`"snapshot"` + broadcast→`"audio-event"` emit tasks
+> (Lagged→skip, Closed→break). Frontend: `types.ts`, runes class store
+> `player.svelte.ts` (guarded dynamic Tauri import → import-safe in Vitest), DaisyUI
+> `PlayerBar.svelte` (transport/seek/volume + heros icons), wired in `+page`.
+> Reviews: rust-reviewer APPROVE (no CRIT/HIGH); frontend-reviewer 2 HIGH fixed
+> (`$effect` cleanup; transport aria-labels) + dev invoke-logging + device-unavailable
+> handling; 6 MEDIUM/LOW → TECH_DEBT. Gates green: cargo test --workspace **188**,
+> bun check 0, Vitest 5, clippy clean. Next: **3.3 YT search/feed/playlist + orchestrator**.
 
 **Wiring:** `AudioEngine` (owns `!Send` rodio thread) in `tauri::State` via `.manage()`;
 spawned tasks use `engine.controller()` → `EngineController` (Clone+Send+Sync). Commands
