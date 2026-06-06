@@ -45,6 +45,21 @@ pub fn run() {
             commands::audio::seek_to,
             commands::audio::set_volume,
             commands::audio::get_snapshot,
+            commands::queue::enqueue,
+            commands::queue::enqueue_many,
+            commands::queue::get_queue,
+            commands::queue::play_or_pause,
+            commands::queue::play_next,
+            commands::queue::play_previous,
+            commands::queue::play_track_at,
+            commands::yt::search,
+            commands::yt::get_feed,
+            commands::yt::get_playlist_tracks,
+            commands::yt::get_playlist_as_tracks,
+            commands::auth::list_accounts,
+            commands::auth::current_account,
+            commands::auth::select_account,
+            commands::auth::sign_out,
         ])
         .setup(|app| {
             // Build state inside setup() — the controller's status sink needs an

@@ -159,3 +159,36 @@ invoke logging; `device-unavailable`→`lastError`). Deferred MEDIUM/LOW below.
 - **[LOW] Poller cadence pauses during cache write** — `spawn_blocking(...).await` in
   the poll loop means the 100ms cadence stalls while the cache file is written.
   Harmless for a warm-start hint. `crates/crusty-gui/src-tauri/src/lib.rs`.
+
+## From the Phase 3.3b reviews (command layer: security + rust)
+
+- **[MEDIUM] Unsanitized yt-dlp metadata returned to webview** — `VideoInfo.title`
+  /`uploader` come straight from yt-dlp JSON without `sanitize_text` (unlike
+  `feed.rs`), and flow to the UI via `search` → `get_queue`. Stored-XSS risk *iff*
+  the frontend ever raw-renders them (`{@html}`). Mitigated now by (a) a strict CSP
+  in `tauri.conf.json` (`script-src 'self'`) and (b) Svelte text-binding escaping by
+  default. Defense-in-depth follow-up: sanitize in `crusty-yt` extractor to match the
+  feed path. `crates/crusty-yt/src/extractor.rs` (out of crusty-gui scope).
+
+- **[LOW] Download/feed errors surface raw stderr snippet** — `download.rs` returns
+  the first 200 chars of yt-dlp stderr, which can include the cookie *descriptor*
+  (e.g. `firefox:/home/<user>/.config/zen/<profile>`) — not cookie values, but a path.
+  Mirror `feed.rs`: log full, return a generic message. `crates/crusty-core/src/download.rs`.
+
+- **[LOW] `enqueue` accepts a Track that can never play** — URL is only gated at play
+  time (`is_allowed_youtube_url` in the orchestrator + download layer), so a bad-URL
+  track sits in the queue and fails silently when reached. Optionally fail-fast in
+  `video_to_track`/`enqueue`. `crates/crusty-gui/src-tauri/src/commands/queue.rs`.
+
+- **[LOW] `enqueue`/`enqueue_many` return `()` not `Result`** — inconsistent with the
+  rest of the command surface; silent contract change if `enqueue` ever becomes
+  fallible. `crates/crusty-gui/src-tauri/src/commands/queue.rs`.
+
+- **[LOW] `run_blocking` surfaces raw `JoinError`** — `"background task failed: {e}"`
+  reaches the frontend on panic/cancel. Log server-side, return a generic message.
+  `crates/crusty-gui/src-tauri/src/commands/yt.rs`.
+
+- **[LOW] Zen profile `..` edge case** — `is_safe_profile_name` permits `.`, so a
+  forged on-disk selection with profile `..` resolves to the config dir (no traversal
+  outside the user's own config tree). Negligible; tighten by rejecting `.`/`..`.
+  `crates/crusty-yt/src/browser_auth.rs` (out of crusty-gui scope).

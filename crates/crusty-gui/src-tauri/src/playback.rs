@@ -163,8 +163,21 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
         self.cookie_config = cookie;
     }
 
+    /// The current cookie configuration (clone). Used by the YouTube/feed
+    /// commands, which need cookies to fetch the authenticated library.
+    #[must_use]
+    pub fn cookie_config(&self) -> CookieConfig {
+        self.cookie_config.clone()
+    }
+
     pub fn queue_list(&self) -> Vec<Track> {
         self.queue.get_queue_list()
+    }
+
+    /// The currently-playing/selected track, if any.
+    #[must_use]
+    pub fn current_track(&self) -> Option<Track> {
+        self.queue.get_current().cloned()
     }
 
     /// Add a track to the end of the queue.
@@ -581,9 +594,6 @@ mod tests {
             Self {
                 msgs: RefCell::new(Vec::new()),
             }
-        }
-        fn msgs(&self) -> Vec<PlaybackStatus> {
-            self.msgs.borrow().clone()
         }
         fn errors(&self) -> Vec<String> {
             self.msgs
