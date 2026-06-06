@@ -11,12 +11,14 @@ description = "Crusty desktop GUI — Tauri v2 backend consuming crusty-core + c
 name = "crusty_gui_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# Verified versions (2026): tauri 2.11.2, tauri-build 2.6.2, tauri-plugin-fs 2.5.1.
+# cargo resolves the latest 2.x patch; majors fixed.
 [build-dependencies]
-tauri-build = "2" # 2.6.2
+tauri-build = "2"
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] } # 2.11.2
-tauri-plugin-fs = "2"                               # 2.5.1
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-fs = "2"
 
 # Shared framework-agnostic crates
 crusty-core = { path = "../../crusty-core", features = ["mpris"] }
