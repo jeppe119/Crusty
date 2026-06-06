@@ -43,7 +43,7 @@ crusty/  (workspace)
 | D2 | Which YT DTOs move vs stay? | **Move** `VideoInfo`, `BrowserAccount`, `FeedPlaylist`, `FeedSection`, `PlaylistType`, `FeedTrack`, `MixPlaylist`, `FeedError`. **Stay** in TUI: `FeedState`, `FeedFocus` (runtime UI state: selected indices, focus, loading flags). | The first set are data/serde models tied to YT content; the second set are ratatui view state. `FeedState` will import the moved DTOs from `crusty_yt`. |
 | D3 | `cookie_config` representation | **Keep `Option<(bool, String)>`** (optionally add `pub type CookieConfig = (bool, String);` alias in `crusty-yt` for readability). | Zero-churn; every service fn already takes this exact tuple. Alias is cosmetic — flag, don't block. |
 | D4 | Where do the `CacheStore<Vec<FeedSection>>` tests go? | **`CacheStore` stays in TUI** (generic infra over `crusty_core::persistence::write_atomic`). The 3 `feed_cache_*` tests **stay in TUI**; the pure feed-logic tests (`classify`, `parse_entries`, `is_auth_error`, `group_into_sections`, merge logic — ~20 tests) **move with `feed.rs`** into `crusty-yt`. | `CacheStore` is a TUI caching concern, not YT logic. Split the test module along that seam. |
-| D5 | **Queue/playback orchestration** (`play_next`/`play_previous`/`toggle_pause_or_start`/`play_track_from_cache_or_download` + `pending_play_track` download-completion poll) | **v1: reimplement a slim orchestrator inside `crusty-gui`** (mirrors `crusty-tui/src/ui/playback.rs`). **Record a follow-up** to extract a shared `PlaybackController` (Queue + DownloadManager + EngineController + pending-track glue) into `crusty-core` to kill divergence. | These ~150 lines are *UI policy* today, not in core. Extracting them properly is its own refactor with TUI-parity risk; doing it inside the GUI scaffold first de-risks the GUI, and the follow-up can unify later. **This directly drives MprisAction handling (D6).** |
+| D5 | **Queue/playback orchestration** (`play_next`/`play_previous`/`toggle_pause_or_start`/`play_track_from_cache_or_download` + `pending_play_track` download-completion poll) | **v1: reimplement a slim orchestrator inside `crusty-gui`** (mirrors `crusty-tui/src/ui/playback.rs`). **Record a follow-up** to extract a shared `PlaybackController` (Queue + DownloadManager + EngineController + pending-track glue) into `crusty-core` to kill divergence. | These ~150 lines are *UI policy* today, not in core. Extracting them properly is its own refactor with TUI-parity risk; doing it inside the GUI scaffold first de-risks the GUI, and the follow-up can unify later. **This directly drives MprisAction handling (D6).** ⚠ Verified during 3.3a planning: `DownloadManager` is **NOT `Clone`** (owns an `mpsc::UnboundedReceiver`) → the orchestrator OWNS it (no clone to the poll task); `subscribe_events()` is on `AudioEngine` not `EngineController`. See §3.3a for the final design. |
 | D6 | GUI MprisAction routing | Map `PlayPause→toggle_pause_or_start`, `Next→play_next`, `Previous→play_previous`, `Play→play_current_or_first`, `Stop→engine.stop`, `Quit→app.exit`, **`Raise→window.show()+set_focus`** — exactly mirroring TUI `app.rs:540-543`. | Same contract the keyboard uses ⇒ external control == in-app control. Requires the orchestrator from D5 and the **new `MprisAction::Raise`** (3.4). |
 | D7 | MPRIS `Raise` | **Add `MprisAction::Raise`** to `crusty-core::mpris` and have `raise()` send it when `can_raise`. | `server.rs:78` `raise()` is currently a no-op; the enum has no `Raise`. Small, additive, keeps TUI (which uses `can_raise=false`) unaffected. |
 | D8 | Frontend ↔ backend transport | **Commands** for actions (search/queue/transport); **events** (`app.emit`) for the snapshot stream + audio events. | Idiomatic Tauri; avoids polling. |
@@ -334,25 +334,82 @@ Rust unit tests for `SnapshotDto::from` (all states) ≥80% on `dto.rs`; `cargo 
 
 ---
 
-## 3.3 — `crusty-yt` search / feed / playlist commands + UI + auth
+## 3.3a — Playback orchestrator (`src-tauri/src/playback.rs`) — HIGHEST RISK, TDD-first
+
+> Planned by `planner` + concurrency vetted by `architect` (APPROVE-WITH-CHANGES).
+> **Corrects two D5 errors:** (1) `DownloadManager` is **NOT `Clone`** (owns an
+> `mpsc::UnboundedReceiver`) → the orchestrator must **own** the single instance, no
+> clones to the poll task. (2) `subscribe_events()` is on `AudioEngine`, **not**
+> `EngineController` → the TrackEnded auto-advance hook lives in the existing event
+> bridge task (holds `state.engine()`), not the controller.
+
+**Mirrors `crusty-tui/src/ui/playback.rs` + the app.rs run-loop poll, verbatim policy.**
+
+### Trait seams (in `playback.rs`; local traits over foreign types → orphan-rule OK)
+- `trait Player` — `play(path,title,artist,dur_secs:f64)`, `toggle_pause/stop/seek_to/set_volume`, `snapshot()->PlayerSnapshot`. `impl Player for EngineController`.
+- `trait Downloads` — `get_cached_file/is_cached/spawn_download/remove_from_cache/ensure_next_tracks_ready/get_cache_snapshot` (`&self`) + `poll_completion(&mut self)`. `impl Downloads for DownloadManager`.
+- `trait StatusSink` — `emit(PlaybackStatus{Info|Error})` for **background-origin** messages (download done/failed, resume, track-ended). Real impl wraps `AppHandle` → emits a new `"playback-status"` event.
+- `EngineController` can't be stubbed (private ctor) and real `spawn_download` fires yt-dlp → these seams are **mandatory** for device-free/yt-dlp-free unit tests.
+
+### Controller (generic for zero-cost dispatch)
+```
+struct PlaybackController<P:Player, D:Downloads, S:StatusSink> {
+  queue: Queue, downloads: D /*OWNED*/, player: P, persistence: PersistenceService,
+  status: S, cookie_config: Option<(bool,String)>,
+  pending_play_track: Option<Track>, currently_downloading: Option<String>,
+}
+type RealController = PlaybackController<EngineController, DownloadManager, AppStatusSink>;
+```
+**Status policy:** command-origin failures → method returns `Err(String)` (handler
+surfaces to frontend); background-origin → `StatusSink` event. Two non-overlapping channels.
+
+### Methods (the 8 behaviors + helpers)
+`play_track_from_cache_or_download(&mut, &Track)`; `play_next/play_previous/play_current_or_first/toggle_pause_or_start/play_track_at_index(&mut)->Result<(),String>` (all **clear pending+currently_downloading FIRST**); `handle_download_completion(&mut, video_id, Result<path,err>)` (Ok-match→play+clear+lookahead; Err-match→status+clear; **both** then RETRY-PENDING: `pending set && !is_cached && currently_downloading.is_none()` → spawn); `poll_downloads(&mut)` (prod I/O wrapper); `try_resume_playback(&mut)`; `on_track_ended(&mut)`; `enqueue/play_track_now/queue_list/set_cookie_config`. Drops the TUI expanded-queue branch (→ `play_track_at_index` command instead).
+
+### Concurrency (architect-approved + 5 changes applied)
+- `AppState { engine: AudioEngine, playback: std::sync::Mutex<RealController> }`.
+- **`std::sync::Mutex`** (not tokio): all methods sync; the `!Send` guard *compiler-enforces*
+  "never await under lock". Poison-tolerant `lock().unwrap_or_else(|e| e.into_inner())`.
+- Three entry points share the one lock: (1) transport commands, (2) 100ms poll task, (3) TrackEnded hook in the event bridge.
+- **CHANGE 1 — fs write OUT of the lock:** under guard, mutate + `take_dirty_cache_snapshot()->Option<_>`; drop guard; `save_atomic()` after. Dirty-flag-gated so no rewrite when unchanged.
+- **CHANGE 2 — async by transitive reachability:** every command that can reach `spawn_download` (`play_*`, `toggle`, `play_track_*`) must be `#[tauri::command] async` (else `tokio::spawn` inside `spawn_download` panics "no reactor"). Pure ones (`pause/resume/stop/seek_*/set_volume/get_snapshot/get_queue/remove_from_queue/enqueue`) stay sync.
+- **CHANGE 3 — bridge task on `tauri::async_runtime::spawn`** (not `std::thread`): TrackEnded→play_next→spawn_download needs a tokio context.
+- **CHANGE 4 — `.manage()` BEFORE spawning tasks** inside `setup()` (build AppState in setup since StatusSink needs AppHandle; tasks call `state::<AppState>()`).
+- **CHANGE 5 — DROP the TUI 100ms post-download sleep** (file is validated complete before `poll_completion` yields the path). Documented fallback: return `FreshPlay`, `sleep(100ms).await` OUTSIDE the lock in the poll task, play via a cloned `EngineController`. This is the sanctioned escape-hatch for any future await-needing op.
+- No deadlock/reentrancy: single lock; engine cmds are fire-and-forget (no sync callback); std Mutex non-reentrant and no same-stack re-lock path.
+
+### Unit tests (40, RED-first) — device-free via SpyPlayer + FakeDownloads(in-mem cache) + RecordingStatusSink + real `Queue` + real `PersistenceService::from_dir(tempdir)` + real temp files for the `Path::exists()` check
+Cover: cache-hit-vs-spawn (1–5), play_next/prev/current/index + clear-pending-first + limit_history (6–20), toggle branches (15–17), download completion Ok/Err/no-pending (21–25), RETRY-PENDING guard exactly (26–28), cache-snapshot persistence (29–30), resume all paths (31–37), on_track_ended empty/non-empty (38–39), poll_downloads wiring (40).
+
+### Step order (each ends `cargo test --workspace` green + TUI untouched)
+1. Traits + empty `PlaybackController` + `impl Player/Downloads`. Compile-only.
+2. Test doubles + all 40 RED tests.
+3. central play → 1–5 GREEN. 4. nav methods → 6–20. 5. toggle → 15–17. 6. completion+poll → 21–30,40. 7. resume + on_track_ended → 31–39. **All 40 green.**
+8. Extend `AppState` + build in `setup()` + `manage()` first. 9. poll task + TrackEnded hook on async runtime + `try_resume_playback` once in setup.
+
+### TEST GATE (3.3a)
+40 unit tests green, ≥80% coverage on `playback.rs`; one integration test (real engine + real `DownloadManager::with_cache` + temp file → cache-hit `play_track_now` → `engine.snapshot()` transitions, `#[cfg_attr(ci, ignore)]` if no audio); `cargo test --workspace` green; TUI diff = 0.
+
+**Risk: HIGH** (orchestration parity — the subtle part). Mitigated by the trait-seam test
+suite + verbatim policy port + the architect-vetted lock model.
+
+---
+
+## 3.3b — `crusty-yt` search / feed / playlist commands + UI + auth
 
 **Wiring:** `YouTubeExtractor::search(q,n).await`; `feed::fetch_*` / `playlist::fetch_*`
 (sync → `tauri::async_runtime::spawn_blocking`, mirror TUI `actions.rs`); `BrowserAuth::*`.
-Enqueue uses `crusty_core::Queue`; play uses the **orchestrator (D5)**.
+Enqueue uses the orchestrator's `enqueue`; play uses the **3.3a orchestrator** commands.
 
-- `src/playback.rs` — **reimplemented orchestrator (D5)**: owns `Queue`, `&DownloadManager`,
-  `EngineController`, `pending_play_track`. Port of `crusty-tui/src/ui/playback.rs`:
-  `play_track_from_cache_or_download` (cache hit→`engine.play`; miss→`downloads.spawn_download`+set pending),
-  `play_next/play_previous/play_current_or_first/toggle_pause_or_start`, `ensure_next_tracks_ready`.
-  Plus a background task polling `downloads.poll_completion()` → resolve pending → `engine.play(...)`.
-- `src/commands/yt.rs`: search/get_feed/expand_playlist/load_playlist_url/get_my_mix/enqueue_tracks/play_track/play_next/play_previous/get_queue.
-- `src/commands/auth.rs`: list_accounts/select_account/logout/auth_status.
-- Frontend: Search/Queue/Feed/AccountPicker components; queue + auth stores.
+- `src/commands/yt.rs`: search/get_feed/expand_playlist/load_playlist_url/get_my_mix/enqueue_tracks/play_track_now/play_track_at_index/play_next/play_previous/play_pause/get_queue/remove_from_queue.
+- `src/commands/auth.rs`: list_accounts/select_account/logout/auth_status (sets orchestrator `cookie_config`).
+- Frontend: Search/Queue/Feed/AccountPicker components (DaisyUI); queue + auth stores.
 
-### TEST GATE (3.3)
-crusty-yt pure tests green; orchestrator unit tests (cache-hit vs spawn decision, lookahead, pending resolution) with `DownloadManager::with_cache` + stub controller; `cargo test --workspace` green; manual search→enqueue→play; **security-reviewer** on auth/cookies (`.arg()` only, 0o600, profile allowlist).
+### TEST GATE (3.3b)
+crusty-yt pure tests green; `cargo test --workspace` green; manual search→enqueue→play;
+**security-reviewer** on auth/cookies (`.arg()` only, 0o600, profile allowlist).
 
-**Risk: HIGH** (orchestration parity — the D5 reimpl is the subtle part).
+**Risk: MEDIUM** (mostly plumbing once 3.3a lands).
 
 ---
 
