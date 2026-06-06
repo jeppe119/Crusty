@@ -1,0 +1,25 @@
+[package]
+name = "crusty-yt"
+version = "0.1.0"
+edition = "2021"
+authors = ["Newid"]
+description = "Framework-agnostic YouTube extraction/auth/feed/playlist layer for Crusty"
+
+[dependencies]
+# Shared framework-agnostic core (Track, config helpers)
+crusty-core = { path = "../crusty-core" }
+
+# JSON (de)serialization of yt-dlp output + DTOs
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Error type for the feed service
+thiserror = "1.0"
+
+# Config directory resolution (browser auth)
+dirs = "5.0"
+
+# spawn_blocking for the async search wrapper
+tokio = { version = "1.35", features = ["rt"] }
+
+# NOTE: this crate must NEVER depend on ratatui/crossterm (TUI) or tauri (GUI).

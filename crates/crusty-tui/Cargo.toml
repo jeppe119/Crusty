@@ -45,6 +45,9 @@ tempfile = "3.10"
 # Shared framework-agnostic core (audio engine, queue, downloads, config/state)
 crusty-core = { path = "../crusty-core" }
 
+# Shared YouTube layer (search/auth/feed/playlist + YT DTOs)
+crusty-yt = { path = "../crusty-yt" }
+
 [features]
 default = ["mpris"]
 # MPRIS2 D-Bus control surface (Waybar / Quickshell / playerctl). On by default;

@@ -1,0 +1,20 @@
+//! `crusty-yt` — framework-agnostic YouTube layer for the Crusty music player.
+//!
+//! Houses the YouTube data-extraction logic consumed by both the terminal UI
+//! (`crusty-tui`) and the desktop GUI (`crusty-gui`):
+//!
+//! - search + video metadata extraction (yt-dlp subprocess)
+//! - browser-cookie based authentication (account detection / selection)
+//! - YouTube Music feed scraping (Liked Music, library playlists)
+//! - playlist + "My Mix" track fetching
+//! - the serde data models tied to the above
+//!
+//! This crate depends on `crusty-core` (for [`crusty_core::Track`] and config
+//! helpers) but must never depend on `ratatui`/`crossterm` (TUI) or `tauri`
+//! (GUI). All UI/view state stays in the consuming front-ends.
+//!
+//! Modules are populated incrementally per `CRUSTY_GUI_IMPLEMENTATION_PLAN.md`
+//! (Phase 3.0).
+
+// Convenience re-export so consumers can name `crusty_yt::Track`.
+pub use crusty_core::Track;
