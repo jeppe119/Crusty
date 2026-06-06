@@ -60,7 +60,7 @@ custom component code, fewer bespoke widgets, visual consistency.
 | D11 | Framework | **SvelteKit (adapter-static SPA) + Svelte 5 runes.** `fallback:'index.html'`; **`ssr=false` ONLY**. | ⚠ **Correction to earlier plan:** do NOT set `prerender=true` — it triggers SSG at build time where Tauri APIs don't exist. `ssr=false` alone gives the SPA. |
 | D12 | CSS / components | **Tailwind v4 + DaisyUI v5** + component library. CSS-first: no `tailwind.config.js`; `@plugin "daisyui"` in `app.css`. | DaisyUI v5 targets Tailwind v4. v5 renamed all theme vars `--p`→`--color-primary`, etc. Use DaisyUI components (`btn`, `card`, `range`, `menu`, `list`, `progress`, `modal`, `navbar`) instead of hand-rolling — slashes 3.2/3.3/3.6 component work. |
 | D13 | Icons | **svelte-heros-v2 (^3, runes-native, Heroicons v2).** API: `<Icon src={Play} class="size-6" />`. | The originally-named `svelte-hero-icons` is stale (Jul 2024) + compat-mode only. `svelte-heros-v2` is Svelte 5 runes-native, actively maintained (Dec 2025), same `<Icon src=…/>` API. |
-| D14 | Tests | **Vitest ^3 + @testing-library/svelte ^5 + @testing-library/jest-dom + jsdom.** Unit (theme map, snapshot DTO) + component tests. | ⚠ **Mandatory fix:** `vite.config` `resolve.conditions = mode==='test' ? ['browser'] : []` — without it Svelte 5 fails with `mount() not available on server`. (`vitest-browser-svelte` would need Vitest ≥4; stay on jsdom for v1.) |
+| D14 | Tests | **Vitest ^4 two-project setup.** (a) **jsdom** project for pure-logic `.ts`/`.svelte.ts` (theme map, snapshot DTO, store reducers) via `@testing-library/svelte` + its `svelteTesting()` plugin; (b) **browser** project (`vitest-browser-svelte` ^2 + Playwright/chromium) for real component render/interaction tests. | Latest is Vitest **4** (not 3). The Svelte team now defaults `sv add vitest` to **browser mode** — jsdom "doesn't support Svelte 5 runes properly" for *components*, but is fine + lighter for pure rune/logic `.svelte.ts`. `svelteTesting()` auto-adds `resolve.conditions:['browser']` + cleanup (no manual condition hack needed). **3.1 smoke test = jsdom logic test only** (defers Playwright to 3.2/3.6 when real components exist). |
 
 > **Matugen ↔ DaisyUI bridge (affects D12 + §3.5):** `var()` references **cannot** live
 > inside the build-time `@plugin "daisyui/theme" {}` block. The matugen
@@ -68,6 +68,30 @@ custom component code, fewer bespoke widgets, visual consistency.
 > `[data-theme="crusty"] { --color-primary: var(--md-sys-color-primary); --color-base-100: var(--md-sys-color-surface); … }`.
 > The `@plugin` block carries only static fallback colors. This makes live re-theme
 > trivial (swap the injected `--md-sys-color-*` block; DaisyUI vars re-resolve).
+
+### Pinned versions (verified live via npm/crates.io, 2026; pin majors, use `^` for patches)
+
+**Local env confirmed:** webkit2gtk-4.1 2.52.4 · librsvg 2.62.3 · libayatana-appindicator
+0.5.94 (Arch pkg `libayatana-appindicator`, NOT `…3`; provides `ayatana-appindicator3-0.1`
+pkg-config — Tauri links cleanly) · Bun 1.3.14. **No system deps to install.**
+
+Rust (crates.io):
+- `tauri` **2.11.2**, `tauri-build` **2.6.2**, `tauri-plugin-fs` **2.5.1**.
+
+Frontend (npm latest; peer-deps cross-checked — all align on Vite 8 / Svelte 5):
+- `svelte` 5.56 · `@sveltejs/kit` 2.63 · `@sveltejs/adapter-static` 3.0 ·
+  `@sveltejs/vite-plugin-svelte` **7.1** (peer: vite ^8, svelte ^5.46) · `vite` **8.0** ·
+  `typescript` **6.0**.
+- `tailwindcss` 4.3 · `@tailwindcss/vite` 4.3 (peer vite ^5/6/7/8) · `daisyui` 5.5.
+- `svelte-heros-v2` 3.0.
+- `vitest` **4.1** · `@testing-library/svelte` 5.3 (peer svelte ^5; provides `svelteTesting()`
+  vite plugin) · `@testing-library/jest-dom` 6.9 · `jsdom` 29 · *(browser mode, added later:
+  `vitest-browser-svelte` 2.1 (peer vitest ^4) + `@vitest/browser` + `playwright`)*.
+- `@tauri-apps/cli` 2.11 · `@tauri-apps/api` 2.11 · `@tauri-apps/plugin-fs` 2.5.
+
+> ⚠ **Deltas from the earlier plan draft:** Vite **8** (not 6), Vitest **4** (not 3),
+> TypeScript **6**, vite-plugin-svelte **7**. The Svelte-5 jsdom `mount()` hack is now
+> handled by `svelteTesting()` automatically (no manual `resolve.conditions`).
 
 ---
 
@@ -171,10 +195,10 @@ pub(crate) use crusty_yt::{MixPlaylist, PlaylistType, FeedPlaylist, FeedSection,
 
 ---
 
-## 3.1 — Scaffold `crates/crusty-gui` (Tauri v2 + SvelteKit SPA + Tailwind v4)
+## 3.1 — Scaffold `crates/crusty-gui` (Tauri v2 + Bun/SvelteKit SPA + DaisyUI v5)
 
-**Goal:** runnable empty shell — `cargo tauri dev` opens a window rendering the SPA;
-`cargo build --workspace` green; TUI untouched.
+**Goal:** runnable empty shell — `bun run tauri dev` opens a window rendering the
+DaisyUI-styled SPA; `cargo build --workspace` green; `bun run test` green; TUI untouched.
 
 ### Rust (Tauri) backend
 
@@ -190,18 +214,19 @@ name = "crusty_gui_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2" }
+tauri-build = "2"          # 2.6.2
 
 [dependencies]
-tauri          = { version = "2", features = ["tray-icon"] }
-tauri-plugin-fs = "2"
-crusty-core    = { path = "../crusty-core", features = ["mpris"] }
-crusty-yt      = { path = "../crusty-yt" }
-tokio          = { version = "1.35", features = ["rt-multi-thread", "macros", "sync"] }
-serde          = { version = "1.0", features = ["derive"] }
-serde_json     = "1.0"
+tauri           = { version = "2", features = ["tray-icon"] }   # 2.11.2
+tauri-plugin-fs = "2"      # 2.5.1
+crusty-core     = { path = "../crusty-core", features = ["mpris"] }
+crusty-yt       = { path = "../crusty-yt" }
+tokio           = { version = "1.35", features = ["rt-multi-thread", "macros", "sync"] }
+serde           = { version = "1.0", features = ["derive"] }
+serde_json      = "1.0"
 ```
-> Pin exact patch via docs-lookup/Context7 at implementation time; majors are fixed.
+> Versions verified live (2026): tauri 2.11.2, tauri-build 2.6.2, tauri-plugin-fs 2.5.1.
+> `cargo` resolves the latest 2.x patch; majors fixed.
 
 Files: `build.rs` (`tauri_build::build()`), `src/lib.rs` (`pub fn run()` builds the
 `tauri::Builder`, `.plugin(tauri_plugin_fs::init())`, `.manage(AppState{...})`,
@@ -215,29 +240,34 @@ to `$CONFIG/crusty/theme.css`), `icons/`.
 **Toolchain: Bun.** **SvelteKit (adapter-static SPA) + Svelte 5 runes + Tailwind v4 +
 DaisyUI v5 + svelte-heros-v2 (Heroicons) + Vitest + @testing-library/svelte.**
 
-`package.json` devDeps (install via `bun add -D`):
-`@sveltejs/kit ^2`, `@sveltejs/adapter-static`, `@sveltejs/vite-plugin-svelte`,
-`svelte ^5`, `vite ^6`, `typescript ^5`, `tailwindcss ^4`, `@tailwindcss/vite ^4`,
-`daisyui ^5`, `svelte-heros-v2 ^3`, `@tauri-apps/cli ^2`, `@tauri-apps/api ^2`,
-`@tauri-apps/plugin-fs ^2`, `vitest ^3`, `@testing-library/svelte ^5`,
-`@testing-library/jest-dom`, `jsdom`.
+`package.json` devDeps (install via `bun add -D`; versions from §Pinned versions):
+`@sveltejs/kit@^2`, `@sveltejs/adapter-static@^3`, `@sveltejs/vite-plugin-svelte@^7`,
+`svelte@^5`, `vite@^8`, `typescript@^6`, `tailwindcss@^4`, `@tailwindcss/vite@^4`,
+`daisyui@^5`, `svelte-heros-v2@^3`, `@tauri-apps/cli@^2`, `@tauri-apps/api@^2`,
+`@tauri-apps/plugin-fs@^2`, `vitest@^4`, `@testing-library/svelte@^5`,
+`@testing-library/jest-dom@^6`, `jsdom@^29`.
 `package.json` scripts: `"dev": "vite dev"`, `"build": "vite build"`,
-`"test": "vitest"`, `"tauri": "tauri"`.
+`"test": "vitest run"`, `"tauri": "tauri"`.
 
 - `svelte.config.js` → `adapter-static({ fallback: 'index.html' })` + `vitePreprocess()`.
-- `vite.config.ts` → plugins `[sveltekit(), tailwindcss()]` (tailwind **after** sveltekit);
-  `server:{ port:5173, strictPort:true }`; `clearScreen:false`; **`resolve.conditions`
-  = `mode==='test' ? ['browser'] : []`** (mandatory: Svelte 5 + jsdom `mount()` fix);
+- `vite.config.ts` → plugins `[sveltekit(), tailwindcss(), svelteTesting()]` (tailwind
+  **after** sveltekit; `svelteTesting` from `@testing-library/svelte/vite` auto-adds
+  `browser` to `resolve.conditions` + auto-cleanup — no manual condition hack);
+  `server:{ port:5173, strictPort:true }`; `clearScreen:false`;
   `test:{ environment:'jsdom', setupFiles:['./vitest-setup.ts'] }`.
 - `vitest-setup.ts` → `import '@testing-library/jest-dom/vitest';`.
 - `src/routes/+layout.ts` → **`export const ssr = false;` ONLY** (⚠ do **NOT** set
   `prerender = true` — triggers SSG where Tauri APIs are unavailable).
 - `src/app.css` → `@import "tailwindcss"; @plugin "daisyui"; @plugin "daisyui/theme" { name:"crusty"; default:true; … }`
   (static fallback colors; matugen `var()` bridge added at runtime in 3.5 — see §3.5).
-- `src/routes/+layout.svelte` → set `<html data-theme="crusty">`.
-- `src/routes/+page.svelte` → placeholder using a DaisyUI component + one heros icon
-  (smoke-test the stack).
+- `src/routes/+layout.svelte` → set `data-theme="crusty"` on `<html>` (via `app.html` or
+  a `$effect`); import `app.css`.
+- `src/routes/+page.svelte` → placeholder using a DaisyUI component (e.g. `card`+`btn`) +
+  one `svelte-heros-v2` icon (smoke-test the stack).
+- `src/lib/format.ts` + `src/lib/format.test.ts` → one tiny pure-logic Vitest test (e.g.
+  `formatDuration(secs)`) to prove the **jsdom** runner works without pulling Playwright.
 - No `tailwind.config.js` (Tailwind v4 is CSS-first; `@tailwindcss/vite` auto-scans).
+- Browser-mode component tests (`vitest-browser-svelte` + Playwright) deferred to 3.2/3.6.
 
 ### Build/run + system deps
 
@@ -251,11 +281,12 @@ DaisyUI v5 + svelte-heros-v2 (Heroicons) + Vitest + @testing-library/svelte.**
 ### TEST GATE (3.1)
 
 - `cargo build --workspace` + `cargo test --workspace` green (TUI untouched).
-- `bun run test` (Vitest) green — at least one trivial component test renders (verifies
-  the `resolve.conditions:['browser']` fix works).
-- On webkit machine: `bun run tauri dev` opens window rendering a DaisyUI-styled page
-  with a heros icon; `bun run build` emits `ui/build/index.html`.
-- CI note: GUI bundling gated to a manual/webkit job; Vitest can run headless in CI.
+- `bun run test` (Vitest, jsdom project) green — one pure-logic test (`formatDuration`)
+  proves the runner + `svelteTesting()` config work. (No Playwright/browser-mode yet.)
+- Local (webkit present): `bun run tauri dev` opens a window rendering a DaisyUI-styled
+  page (card+btn) with a `svelte-heros-v2` icon; `bun run build` emits `ui/build/index.html`.
+- CI note: GUI Rust lib compiles headless; full `tauri build` bundling + browser-mode
+  Vitest gated to a manual/webkit job.
 
 **Risk: MEDIUM** (toolchain + system deps; no app logic yet).
 
@@ -397,7 +428,7 @@ beyond MPRIS · lyrics · multi-window · auto-update · Windows/macOS bundles (
 | Snapshot event flood / `Lagged` | Low | Med | Engine coalesces (`watch`); emit only on `changed()`; handle `broadcast Lagged` with snapshot fallback. |
 | Scope creep on UI | Med | Med | Strict v1 checklist above; DaisyUI components (not hand-rolled) keep surface small; everything else explicitly deferred. |
 | Cache schema drift (`FeedSection`) | Low | Med | Move `CACHE_SCHEMA_VERSION=2` + serde fields byte-identical; keep `feed_cache_*` tests in TUI. |
-| Svelte 5 + Vitest jsdom `mount()` failure | Med | Low | Verified fix: `resolve.conditions=['browser']` in test mode (D14); smoke component test in 3.1 proves it. |
+| Svelte 5 + Vitest jsdom `mount()` failure | Low | Low | `svelteTesting()` plugin auto-adds the `browser` resolve condition (D14); 3.1 jsdom logic test proves the runner. Component tests use browser mode (`vitest-browser-svelte`+Playwright) in 3.2/3.6. |
 | DaisyUI `var()` won't resolve in `@plugin` block | Med | Med | Verified: bridge `--md-sys-color-*`→DaisyUI vars at runtime in `[data-theme]` rule, NOT the build-time block (D12/§3.5). |
 | `prerender=true` breaks Tauri SPA build | Low | Med | Verified: use `ssr=false` only; never `prerender=true` at root layout (D11). |
 | svelte-heros-v2 / DaisyUI v5 API drift | Low | Low | Pinned majors; re-verify exact patches via docs-lookup at 3.1 implementation. |
