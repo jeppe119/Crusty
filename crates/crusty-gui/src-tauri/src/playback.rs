@@ -517,7 +517,7 @@ mod tests {
                 poll_queue: RefCell::new(VecDeque::new()),
             }
         }
-        fn with_cached(mut self, video_id: &str, path: &str) -> Self {
+        fn with_cached(self, video_id: &str, path: &str) -> Self {
             self.cache
                 .borrow_mut()
                 .insert(video_id.to_string(), path.to_string());
@@ -1237,5 +1237,133 @@ mod tests {
 
         c.poll_downloads();
         assert_eq!(c.player.plays().len(), 1);
+    }
+
+    // === integration: real engine + real DownloadManager ===================
+    //
+    // These exercise the production trait impls (`EngineController` as `Player`,
+    // `DownloadManager` as `Downloads`) through the cache-hit path, with no
+    // doubles. The decision logic is covered exhaustively above with spies;
+    // these prove the *wiring* holds against the real types.
+    mod integration {
+        use super::*;
+        use crusty_core::{AudioEngine, AudioEvent, DownloadManager};
+        use std::time::{Duration, Instant};
+
+        /// Build a real `PlaybackController` over a real engine + a real
+        /// `DownloadManager` whose cache points `video_id -> path`.
+        fn real_controller(
+            engine: &AudioEngine,
+            tmp: &TempDir,
+            video_id: &str,
+            path: &str,
+        ) -> PlaybackController<EngineController, DownloadManager, RecordingSink> {
+            let mut cache = HashMap::new();
+            cache.insert(video_id.to_string(), path.to_string());
+            PlaybackController::new(
+                Queue::new(),
+                DownloadManager::with_cache(cache),
+                engine.controller(),
+                PersistenceService::from_dir(tmp.path().to_path_buf()),
+                RecordingSink::new(),
+                None,
+            )
+        }
+
+        /// Write a minimal valid 16-bit PCM mono WAV (one cycle of a sine) so a
+        /// real decoder accepts it. Avoids pulling in an audio-encoding dep.
+        fn write_tiny_wav(path: &std::path::Path) {
+            const SAMPLE_RATE: u32 = 8_000;
+            const N: u32 = 800; // 0.1s of audio
+            let mut samples = Vec::with_capacity(N as usize);
+            for i in 0..N {
+                let t = i as f32 / SAMPLE_RATE as f32;
+                let v = (t * 440.0 * std::f32::consts::TAU).sin();
+                samples.push((v * 16_000.0) as i16);
+            }
+            let data_len = (samples.len() * 2) as u32;
+            let mut buf = Vec::new();
+            buf.extend_from_slice(b"RIFF");
+            buf.extend_from_slice(&(36 + data_len).to_le_bytes());
+            buf.extend_from_slice(b"WAVE");
+            buf.extend_from_slice(b"fmt ");
+            buf.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+            buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
+            buf.extend_from_slice(&1u16.to_le_bytes()); // mono
+            buf.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+            buf.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes()); // byte rate
+            buf.extend_from_slice(&2u16.to_le_bytes()); // block align
+            buf.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+            buf.extend_from_slice(b"data");
+            buf.extend_from_slice(&data_len.to_le_bytes());
+            for s in samples {
+                buf.extend_from_slice(&s.to_le_bytes());
+            }
+            fs::write(path, buf).unwrap();
+        }
+
+        /// CI-safe: the cache-hit path drives the real `EngineController` without
+        /// panicking and clears pending/downloading state. Headless (no audio
+        /// device) the engine stays `Stopped`, but it must NOT emit `LoadError`
+        /// for a real, decodable file — that would mean the path never reached a
+        /// healthy decode. Asserts the orchestrator↔engine↔download-manager wiring
+        /// independent of whether a device is present.
+        #[test]
+        fn cache_hit_drives_real_engine_without_load_error() {
+            let tmp = TempDir::new().unwrap();
+            let file = tmp.path().join("vid.wav");
+            write_tiny_wav(&file);
+
+            let engine = AudioEngine::new();
+            let mut events = engine.subscribe_events();
+            let mut c = real_controller(&engine, &tmp, "vid", file.to_str().unwrap());
+
+            c.play_track_from_cache_or_download(&yt_track("vid"));
+
+            // Cache hit: no download spawned, nothing left pending.
+            assert!(c.pending_play_track.is_none());
+            assert!(c.currently_downloading.is_none());
+
+            // Give the engine thread a moment, then assert no LoadError for our
+            // decodable file. `DeviceUnavailable` (headless CI) is expected and
+            // fine. Drain non-blockingly.
+            std::thread::sleep(Duration::from_millis(150));
+            while let Ok(ev) = events.try_recv() {
+                if let AudioEvent::LoadError(msg) = ev {
+                    panic!("real engine reported LoadError for a valid file: {msg}");
+                }
+            }
+        }
+
+        /// Requires a real audio output device — ignored in headless CI. Proves
+        /// the cache-hit play is observable end-to-end via the engine snapshot:
+        /// the engine reaches `Playing` with the track's title.
+        #[test]
+        #[cfg_attr(not(feature = "audio-device-tests"), ignore)]
+        fn cache_hit_reaches_playing_via_snapshot() {
+            let tmp = TempDir::new().unwrap();
+            let file = tmp.path().join("vid.wav");
+            write_tiny_wav(&file);
+
+            let engine = AudioEngine::new();
+            let mut c = real_controller(&engine, &tmp, "vid", file.to_str().unwrap());
+            let ctrl = engine.controller();
+
+            c.play_track_from_cache_or_download(&yt_track("vid"));
+
+            // Poll the snapshot until the engine reports Playing (or time out).
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let snap = ctrl.snapshot();
+                if snap.state == PlayerState::Playing {
+                    assert_eq!(snap.title, "Title vid");
+                    return;
+                }
+                if Instant::now() >= deadline {
+                    panic!("engine never reached Playing; last state = {:?}", snap.state);
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
     }
 }
