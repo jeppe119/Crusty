@@ -39,9 +39,17 @@ consumed by both TUI and GUI, BEFORE building GUI search UI. Keep TUI green thro
 
 ## Verified facts for the GUI build (from research, 2025/2026)
 
-- **Tauri v2** + **Svelte 5** + **SvelteKit** `@sveltejs/adapter-static` (SPA: `fallback:'index.html'`,
-  `ssr=false`, `prerender=true`) + **Tailwind v4** (`@tailwindcss/vite`, CSS-first `@theme`).
-  `tauri.conf.json`: `build.devUrl="http://localhost:5173"`, `build.frontendDist="../build"`.
+- **STACK LOCKED (see CRUSTY_GUI_IMPLEMENTATION_PLAN.md D10–D14):** **Bun** toolchain +
+  **Tauri v2** + **Svelte 5 (runes)** + **SvelteKit** `@sveltejs/adapter-static`
+  (SPA: `fallback:'index.html'`, **`ssr=false` ONLY — NOT `prerender=true`**, which
+  breaks the Tauri SPA build) + **Tailwind v4 + DaisyUI v5** (CSS-first, no
+  `tailwind.config.js`) + **svelte-heros-v2** (runes-native Heroicons) +
+  **Vitest + @testing-library/svelte + jsdom** (REQUIRES `resolve.conditions=['browser']`
+  in test mode). `tauri.conf.json`: `devUrl="http://localhost:5173"`,
+  `frontendDist="../build"`, `beforeDevCommand="bun run dev"`, `beforeBuildCommand="bun run build"`.
+- **Matugen→DaisyUI bridge:** `var(--md-sys-color-*)` CANNOT go in the build-time
+  `@plugin "daisyui/theme" {}` block; bridge at runtime in `[data-theme="crusty"] {
+  --color-primary: var(--md-sys-color-primary); … }`. Static fallbacks in the `@plugin` block.
 - **Close-to-tray**: `on_window_event` → `WindowEvent::CloseRequested { api, .. }` =>
   `window.hide(); api.prevent_close();`  + `RunEvent::ExitRequested` => `api.prevent_exit()`.
   ⚠ **Linux tray LEFT-click does NOT fire** (libappindicator). Restore the window via a
@@ -54,8 +62,10 @@ consumed by both TUI and GUI, BEFORE building GUI search UI. Keep TUI green thro
 - **MPRIS in Tauri**: `tokio::spawn(serve_mpris(engine.controller(), tx, true))` on Tauri's
   tokio runtime; `mpris-server` `Server<T>` works (handle is Send+Sync). Same as the TUI.
 - **Matugen CSS reload in Tauri**: frontend `watch()` from `@tauri-apps/plugin-fs` on
-  `~/.config/crusty/theme.css` → re-inject `<style>`. Lowest friction; no Rust watcher needed.
-- **System dep**: `webkit2gtk-4.1`. Frontend package manager: **pnpm**.
+  `~/.config/crusty/theme.css` → re-inject `<style id="matugen">` (the `--md-sys-color-*`
+  block); DaisyUI vars re-resolve via the runtime `[data-theme]` bridge. No Rust watcher needed.
+- **System dep**: `webkit2gtk-4.1`, `libayatana-appindicator3`, `librsvg`.
+  Frontend toolchain: **Bun** (matches the user's Discord/Stoat clients).
 
 ## Decisions already made
 
@@ -63,7 +73,7 @@ consumed by both TUI and GUI, BEFORE building GUI search UI. Keep TUI green thro
 - MPRIS: reuse Phase-1 bridge, `can_raise=true` for GUI.
 - Matugen output: GUI CSS → `~/.config/crusty/theme.css` (NEW dir, separate from the
   frozen `~/.config/youtube-music-player/` state dir).
-- Package manager: pnpm. Tailwind v4. Svelte 5 runes.
+- Toolchain: Bun. Tailwind v4 + DaisyUI v5. Svelte 5 runes. svelte-heros-v2. Vitest.
 
 ## Phase 3 sub-phases (to be detailed by planner)
 
@@ -79,7 +89,7 @@ consumed by both TUI and GUI, BEFORE building GUI search UI. Keep TUI green thro
 
 - `cargo test` workspace-wide green after every sub-phase (TUI must keep passing).
 - `crusty-core` stays free of ratatui/crossterm/tauri; `crusty-yt` free of ratatui/tauri.
-- `pnpm build` (adapter-static emits SPA), `cargo tauri build` on a webkit2gtk machine.
+- `bun run build` (adapter-static emits SPA) + `bun run test` (Vitest); `bun run tauri build` on a webkit2gtk machine.
 - Reviewers: typescript-reviewer/frontend-reviewer (Svelte), rust-reviewer (Tauri backend),
   security-reviewer (auth/cookies). Log MEDIUM/LOW to TECH_DEBT.md.
 

@@ -7,8 +7,12 @@
 
 ## Overview
 
-Build `crates/crusty-gui` (Tauri v2 + Svelte 5 + SvelteKit SPA + Tailwind v4) that
-consumes the existing `crusty-core` audio engine, MPRIS bridge, and matugen theme.
+Build `crates/crusty-gui` (Tauri v2 + SvelteKit SPA + Svelte 5 runes + Tailwind v4 +
+DaisyUI v5, toolchained with **Bun**, icons via **svelte-heros-v2**, tested with
+**Vitest + @testing-library/svelte**) that consumes the existing `crusty-core` audio
+engine, MPRIS bridge, and matugen theme. The frontend stack deliberately mirrors the
+user's other clients (Discord/Stoat) so components come from DaisyUI rather than being
+hand-rolled. Stack details + verified gotchas in the **Frontend Stack Decisions (D10–D14)**.
 The hard prerequisite (3.0) is extracting YouTube search/feed/playlist/browser-auth
 out of `crusty-tui` into a shared, framework-agnostic `crates/crusty-yt` crate so
 both front-ends share one code path. v1 targets **strict TUI parity** (search,
@@ -24,8 +28,9 @@ crusty/  (workspace)
 │   ├── crusty-yt/     NEW: youtube extractor/auth/feed/playlist + YT DTOs  (deps crusty-core; NO ratatui/tauri)
 │   ├── crusty-tui/    ratatui app  → consumes core + crusty-yt (via shims)
 │   └── crusty-gui/    NEW: Tauri v2 backend → consumes core + crusty-yt
-│       └── ui/        SvelteKit SPA (adapter-static) + Tailwind v4
-└── themes/matugen/    unchanged (GUI consumes ~/.config/crusty/theme.css)
+│       └── ui/        Bun · SvelteKit SPA (Svelte 5 runes) · Tailwind v4 + DaisyUI v5
+│                      · svelte-heros-v2 icons · Vitest + @testing-library/svelte
+└── themes/matugen/    unchanged (GUI bridges ~/.config/crusty/theme.css → DaisyUI vars)
 ```
 
 ---
@@ -43,6 +48,26 @@ crusty/  (workspace)
 | D7 | MPRIS `Raise` | **Add `MprisAction::Raise`** to `crusty-core::mpris` and have `raise()` send it when `can_raise`. | `server.rs:78` `raise()` is currently a no-op; the enum has no `Raise`. Small, additive, keeps TUI (which uses `can_raise=false`) unaffected. |
 | D8 | Frontend ↔ backend transport | **Commands** for actions (search/queue/transport); **events** (`app.emit`) for the snapshot stream + audio events. | Idiomatic Tauri; avoids polling. |
 | D9 | New config dir | **`~/.config/crusty/`** for GUI-specific state/theme; **never** touch the frozen `~/.config/youtube-music-player/`. But `BrowserAuth` writes `selected_account.json` into the frozen dir (via `APP_NAME`) — **shared between TUI and GUI by design** (single sign-in). | Auth must be shared; everything else GUI-local. |
+
+### Frontend Stack Decisions (D10–D14) — LOCKED, verified via docs-lookup (2026)
+
+Reuses the user's existing client stack (same as their Discord/Stoat clients) → less
+custom component code, fewer bespoke widgets, visual consistency.
+
+| # | Decision | Choice | Rationale / gotcha |
+|---|----------|--------|--------------------|
+| D10 | Toolchain | **Bun** (runtime + pkg mgr). `bun install`, `bun run dev/build`, `bun run tauri …`. Tauri `before*Command` = `bun run dev`/`bun run build`. | Matches the user's other clients. Bun officially documented in Tauri v2 (Mar 2025). Gotcha (macOS/iOS only, N/A on Linux): Xcode build phase needs absolute `bun` path. |
+| D11 | Framework | **SvelteKit (adapter-static SPA) + Svelte 5 runes.** `fallback:'index.html'`; **`ssr=false` ONLY**. | ⚠ **Correction to earlier plan:** do NOT set `prerender=true` — it triggers SSG at build time where Tauri APIs don't exist. `ssr=false` alone gives the SPA. |
+| D12 | CSS / components | **Tailwind v4 + DaisyUI v5** + component library. CSS-first: no `tailwind.config.js`; `@plugin "daisyui"` in `app.css`. | DaisyUI v5 targets Tailwind v4. v5 renamed all theme vars `--p`→`--color-primary`, etc. Use DaisyUI components (`btn`, `card`, `range`, `menu`, `list`, `progress`, `modal`, `navbar`) instead of hand-rolling — slashes 3.2/3.3/3.6 component work. |
+| D13 | Icons | **svelte-heros-v2 (^3, runes-native, Heroicons v2).** API: `<Icon src={Play} class="size-6" />`. | The originally-named `svelte-hero-icons` is stale (Jul 2024) + compat-mode only. `svelte-heros-v2` is Svelte 5 runes-native, actively maintained (Dec 2025), same `<Icon src=…/>` API. |
+| D14 | Tests | **Vitest ^3 + @testing-library/svelte ^5 + @testing-library/jest-dom + jsdom.** Unit (theme map, snapshot DTO) + component tests. | ⚠ **Mandatory fix:** `vite.config` `resolve.conditions = mode==='test' ? ['browser'] : []` — without it Svelte 5 fails with `mount() not available on server`. (`vitest-browser-svelte` would need Vitest ≥4; stay on jsdom for v1.) |
+
+> **Matugen ↔ DaisyUI bridge (affects D12 + §3.5):** `var()` references **cannot** live
+> inside the build-time `@plugin "daisyui/theme" {}` block. The matugen
+> `--md-sys-color-*` tokens are bridged at **runtime** in a plain CSS rule:
+> `[data-theme="crusty"] { --color-primary: var(--md-sys-color-primary); --color-base-100: var(--md-sys-color-surface); … }`.
+> The `@plugin` block carries only static fallback colors. This makes live re-theme
+> trivial (swap the injected `--md-sys-color-*` block; DaisyUI vars re-resolve).
 
 ---
 
@@ -181,32 +206,56 @@ serde_json     = "1.0"
 Files: `build.rs` (`tauri_build::build()`), `src/lib.rs` (`pub fn run()` builds the
 `tauri::Builder`, `.plugin(tauri_plugin_fs::init())`, `.manage(AppState{...})`,
 `.invoke_handler(...)`, `.run(...)`), `src/main.rs` (thin), `tauri.conf.json`
-(`devUrl=http://localhost:5173`, `frontendDist=../build`, `beforeDevCommand=pnpm dev`,
-`beforeBuildCommand=pnpm build`), `capabilities/default.json` (scope `fs:allow-watch`
+(`devUrl=http://localhost:5173`, `frontendDist=../build`, **`beforeDevCommand=bun run dev`**,
+**`beforeBuildCommand=bun run build`**), `capabilities/default.json` (scope `fs:allow-watch`
 to `$CONFIG/crusty/theme.css`), `icons/`.
 
-### Frontend (SvelteKit SPA) — `crates/crusty-gui/ui/`
+### Frontend stack (LOCKED — see §Frontend Stack Decisions below) — `crates/crusty-gui/ui/`
 
-`package.json` (pnpm): adapter-static ^3, @sveltejs/kit ^2, svelte ^5, vite ^6,
-tailwindcss ^4, @tailwindcss/vite ^4, @tauri-apps/cli ^2, @tauri-apps/api ^2,
-@tauri-apps/plugin-fs ^2.
-- `svelte.config.js` → adapter-static `fallback: 'index.html'`.
-- `vite.config.js` → `[sveltekit(), tailwindcss()]`; `server:{port:5173,strictPort:true}`; `clearScreen:false`.
-- `src/routes/+layout.ts` → `ssr=false; prerender=true`.
-- `src/app.css` → `@import "tailwindcss"; @theme { ... }` (tokens in 3.5).
-- `src/routes/+page.svelte` placeholder.
+**Toolchain: Bun.** **SvelteKit (adapter-static SPA) + Svelte 5 runes + Tailwind v4 +
+DaisyUI v5 + svelte-heros-v2 (Heroicons) + Vitest + @testing-library/svelte.**
+
+`package.json` devDeps (install via `bun add -D`):
+`@sveltejs/kit ^2`, `@sveltejs/adapter-static`, `@sveltejs/vite-plugin-svelte`,
+`svelte ^5`, `vite ^6`, `typescript ^5`, `tailwindcss ^4`, `@tailwindcss/vite ^4`,
+`daisyui ^5`, `svelte-heros-v2 ^3`, `@tauri-apps/cli ^2`, `@tauri-apps/api ^2`,
+`@tauri-apps/plugin-fs ^2`, `vitest ^3`, `@testing-library/svelte ^5`,
+`@testing-library/jest-dom`, `jsdom`.
+`package.json` scripts: `"dev": "vite dev"`, `"build": "vite build"`,
+`"test": "vitest"`, `"tauri": "tauri"`.
+
+- `svelte.config.js` → `adapter-static({ fallback: 'index.html' })` + `vitePreprocess()`.
+- `vite.config.ts` → plugins `[sveltekit(), tailwindcss()]` (tailwind **after** sveltekit);
+  `server:{ port:5173, strictPort:true }`; `clearScreen:false`; **`resolve.conditions`
+  = `mode==='test' ? ['browser'] : []`** (mandatory: Svelte 5 + jsdom `mount()` fix);
+  `test:{ environment:'jsdom', setupFiles:['./vitest-setup.ts'] }`.
+- `vitest-setup.ts` → `import '@testing-library/jest-dom/vitest';`.
+- `src/routes/+layout.ts` → **`export const ssr = false;` ONLY** (⚠ do **NOT** set
+  `prerender = true` — triggers SSG where Tauri APIs are unavailable).
+- `src/app.css` → `@import "tailwindcss"; @plugin "daisyui"; @plugin "daisyui/theme" { name:"crusty"; default:true; … }`
+  (static fallback colors; matugen `var()` bridge added at runtime in 3.5 — see §3.5).
+- `src/routes/+layout.svelte` → set `<html data-theme="crusty">`.
+- `src/routes/+page.svelte` → placeholder using a DaisyUI component + one heros icon
+  (smoke-test the stack).
+- No `tailwind.config.js` (Tailwind v4 is CSS-first; `@tailwindcss/vite` auto-scans).
 
 ### Build/run + system deps
 
-- dev = `cargo tauri dev`; release = `cargo tauri build`. Document `pnpm install` in `ui/`.
-- `crates/crusty-gui/SETUP.md`: `webkit2gtk-4.1`, `libayatana-appindicator3` (or `libappindicator3`), `librsvg`, pnpm, Rust, `@tauri-apps/cli`.
-- `cargo build --workspace` only compiles the GUI Rust lib (no bundling) → headless CI for core/yt/tui unaffected.
+- dev = `bun run tauri dev` (or `bun tauri dev`); release = `bun run tauri build`.
+  Document `bun install` in `ui/`.
+- `crates/crusty-gui/SETUP.md`: `webkit2gtk-4.1`, `libayatana-appindicator3`
+  (or `libappindicator3`), `librsvg`, **Bun**, Rust, `@tauri-apps/cli` (via Bun devDep).
+- `cargo build --workspace` only compiles the GUI Rust lib (no bundling) → headless CI
+  for core/yt/tui unaffected.
 
 ### TEST GATE (3.1)
 
 - `cargo build --workspace` + `cargo test --workspace` green (TUI untouched).
-- On webkit machine: `cargo tauri dev` opens window; `pnpm build` emits `ui/build/index.html`.
-- CI note: GUI bundling gated to a manual/webkit job.
+- `bun run test` (Vitest) green — at least one trivial component test renders (verifies
+  the `resolve.conditions:['browser']` fix works).
+- On webkit machine: `bun run tauri dev` opens window rendering a DaisyUI-styled page
+  with a heros icon; `bun run build` emits `ui/build/index.html`.
+- CI note: GUI bundling gated to a manual/webkit job; Vitest can run headless in CI.
 
 **Risk: MEDIUM** (toolchain + system deps; no app logic yet).
 
@@ -271,18 +320,35 @@ crusty-yt pure tests green; orchestrator unit tests (cache-hit vs spawn decision
 
 ---
 
-## 3.5 — Matugen CSS file-watch + Tailwind v4 `@theme` mapping
+## 3.5 — Matugen CSS file-watch → DaisyUI runtime theme bridge
 
 **Wiring:** matugen already emits `~/.config/crusty/theme.css` (`--md-sys-color-*`).
-Frontend `@tauri-apps/plugin-fs` `watch()` on that path → re-inject `<style>`; Tailwind v4 `@theme` maps tokens.
+Frontend `@tauri-apps/plugin-fs` `watch()` on that path → re-inject `<style>`. DaisyUI
+v5 theme colors are bridged to those tokens at **runtime** (NOT inside the build-time
+`@plugin "daisyui/theme"` block — `var()` can't resolve there).
 
-- `src/app.css`: `@theme { --color-primary: var(--md-sys-color-primary); --color-surface: var(--md-sys-color-surface); ... }` (full set).
-- `src/lib/theme.ts`: on mount read+inject `<style id="matugen">`; `watch()` re-read+replace (debounced); fallback to Material-dark defaults if absent.
-- `capabilities/default.json`: scope `fs:allow-watch`+read to `$CONFIG/crusty/theme.css`.
-- OS light/dark: `matchMedia('(prefers-color-scheme: dark)')`.
+- `src/app.css` (static, build-time): `@plugin "daisyui/theme" { name:"crusty"; default:true;
+  color-scheme:dark; --color-primary: <static fallback>; --color-base-100: <fallback>; … }`
+  → ships sane Material-dark fallbacks so the app is styled even before matugen runs.
+- `src/app.css` (runtime bridge, plain CSS rule): `[data-theme="crusty"] {
+  --color-primary: var(--md-sys-color-primary); --color-primary-content: var(--md-sys-color-on-primary);
+  --color-base-100: var(--md-sys-color-surface); --color-base-content: var(--md-sys-color-on-surface);
+  --color-secondary/accent/neutral/info/success/warning/error + -content: var(--md-sys-color-…); }`
+  → DaisyUI components re-resolve automatically whenever the injected `--md-sys-color-*`
+  block changes.
+- `src/lib/theme.ts`: on mount, read `theme.css` + inject `<style id="matugen">` (the
+  `--md-sys-color-*` definitions); `watch()` → re-read + replace the style el (debounced);
+  if the file is absent, the static DaisyUI fallbacks in `app.css` cover it (no crash).
+  **Pure, unit-testable builder** `buildMatugenStyle(cssText) → sanitized <style> body`
+  (strip anything that isn't a `--md-sys-color-*` decl — defense-in-depth on file input).
+- `capabilities/default.json`: scope `fs:allow-watch` + read to `$CONFIG/crusty/theme.css` only.
+- OS light/dark: `matchMedia('(prefers-color-scheme: dark)')` → toggle `color-scheme`
+  / a `crusty-light` vs `crusty-dark` DaisyUI theme variant (matugen can emit both).
 
 ### TEST GATE (3.5)
-Pure unit test for token-map builder (or snapshot the `@theme` block); manual `matugen image <wp>` while GUI open updates colors live; OS theme toggle follows; `cargo test --workspace` green; TUI untouched.
+**Vitest** unit tests for `buildMatugenStyle` (maps/sanitizes tokens; handles missing
+file → fallback); manual `matugen image <wp>` while GUI open updates DaisyUI colors live;
+OS theme toggle follows; `cargo test --workspace` green; TUI untouched.
 
 **Risk: LOW** (frontend + scoped fs permission).
 
@@ -291,11 +357,14 @@ Pure unit test for token-map builder (or snapshot the `@theme` block); manual `m
 ## 3.6 — Feature-parity pass + reviews + E2E
 
 - Parity checklist vs TUI: search, enqueue/dequeue, play/pause/seek±10/volume±/next/prev, now-playing (title/artist/progress), resume-on-restart (`try_resume_playback` port), close-to-tray, matugen theme, MPRIS.
-- Reviews (parallel): **frontend-reviewer** + **typescript-reviewer** (Svelte/TS), **rust-reviewer** (Tauri backend + orchestrator), **security-reviewer** (auth/cookies/fs scope). Fix CRITICAL+HIGH; log MEDIUM/LOW → `TECH_DEBT.md`.
+- Reviews (parallel): **frontend-reviewer** + **typescript-reviewer** (Svelte 5 runes / TS / DaisyUI usage), **rust-reviewer** (Tauri backend + orchestrator), **security-reviewer** (auth/cookies/fs scope). Fix CRITICAL+HIGH; log MEDIUM/LOW → `TECH_DEBT.md`.
+- Vitest suite (unit + component) green; component tests cover the player bar, search, and queue list (DaisyUI-based) rendering + interactions.
 - E2E (gated, not default CI): `tauri-driver` + WebKitWebDriver smoke. Document webkit dep; mark manual.
 
 ### TEST GATE (3.6)
-`cargo test --workspace` + `cargo clippy --workspace -- -D warnings` green; `pnpm build` + `cargo tauri build` succeed on webkit machine; TUI 181-test suite green.
+`cargo test --workspace` + `cargo clippy --workspace -- -D warnings` green; `bun run test`
+(Vitest) green; `bun run build` + `bun run tauri build` succeed on webkit machine;
+TUI 181-test suite green.
 
 ---
 
@@ -326,16 +395,21 @@ beyond MPRIS · lyrics · multi-window · auto-update · Windows/macOS bundles (
 | D5 orchestration parity (GUI reimpl) | Med | High | Direct port of `playback.rs`; unit-test cache/spawn/pending decisions; defer shared-controller extraction to post-v1. |
 | MPRIS Raise addition regresses TUI | Low | Med | Additive enum variant; TUI uses `can_raise=false`; unit test both paths. |
 | Snapshot event flood / `Lagged` | Low | Med | Engine coalesces (`watch`); emit only on `changed()`; handle `broadcast Lagged` with snapshot fallback. |
-| Scope creep on UI | Med | Med | Strict v1 checklist above; everything else explicitly deferred. |
+| Scope creep on UI | Med | Med | Strict v1 checklist above; DaisyUI components (not hand-rolled) keep surface small; everything else explicitly deferred. |
 | Cache schema drift (`FeedSection`) | Low | Med | Move `CACHE_SCHEMA_VERSION=2` + serde fields byte-identical; keep `feed_cache_*` tests in TUI. |
+| Svelte 5 + Vitest jsdom `mount()` failure | Med | Low | Verified fix: `resolve.conditions=['browser']` in test mode (D14); smoke component test in 3.1 proves it. |
+| DaisyUI `var()` won't resolve in `@plugin` block | Med | Med | Verified: bridge `--md-sys-color-*`→DaisyUI vars at runtime in `[data-theme]` rule, NOT the build-time block (D12/§3.5). |
+| `prerender=true` breaks Tauri SPA build | Low | Med | Verified: use `ssr=false` only; never `prerender=true` at root layout (D11). |
+| svelte-heros-v2 / DaisyUI v5 API drift | Low | Low | Pinned majors; re-verify exact patches via docs-lookup at 3.1 implementation. |
 
 ## Success criteria
 
-- [ ] `crusty-yt` exists; `crusty-core`-only dep (no ratatui/tauri); pure YT tests pass under `cargo test -p crusty-yt`.
-- [ ] TUI compiles + **181 tests green** after every sub-phase (relocated tests preserved).
+- [x] **`crusty-yt` exists; `crusty-core`-only dep (no ratatui/tauri); pure YT tests pass under `cargo test -p crusty-yt` (30 tests). — DONE (Phase 3.0)**
+- [ ] TUI compiles + **181 tests green** after every sub-phase (relocated tests preserved). _(holds through 3.0)_
+- [ ] GUI built with Bun · SvelteKit/Svelte 5 · Tailwind v4 + DaisyUI v5 · svelte-heros-v2; `bun run test` (Vitest) green (unit + component).
 - [ ] GUI: search → enqueue → play/pause/seek/volume/next/prev → now-playing all work.
 - [ ] Close-to-tray + right-click restore + Quit; `RunEvent::ExitRequested` prevents stray exit.
 - [ ] MPRIS controls + `Raise` focus the window (`MprisAction::Raise` added; core test green).
-- [ ] matugen live re-theme + OS light/dark follow.
+- [ ] matugen live re-theme (DaisyUI runtime bridge) + OS light/dark follow.
 - [ ] Reviews clean (CRITICAL/HIGH fixed; MEDIUM/LOW in `TECH_DEBT.md`); `clippy -D warnings` green.
-- [ ] `pnpm build` + `cargo tauri build` succeed on a webkit2gtk machine.
+- [ ] `bun run build` + `bun run tauri build` succeed on a webkit2gtk machine.
