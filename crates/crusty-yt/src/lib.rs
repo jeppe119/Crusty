@@ -16,8 +16,12 @@
 //! Modules are populated incrementally per `CRUSTY_GUI_IMPLEMENTATION_PLAN.md`
 //! (Phase 3.0).
 
+pub mod browser_auth;
+pub mod extractor;
 pub mod model;
 
+pub use browser_auth::{BrowserAccount, BrowserAuth};
+pub use extractor::{is_valid_video_id, VideoInfo, YouTubeExtractor};
 pub use model::{FeedPlaylist, FeedSection, FeedTrack, MixPlaylist, PlaylistType};
 
 // Convenience re-export so consumers can name `crusty_yt::Track`.
