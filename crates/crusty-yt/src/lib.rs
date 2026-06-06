@@ -16,5 +16,9 @@
 //! Modules are populated incrementally per `CRUSTY_GUI_IMPLEMENTATION_PLAN.md`
 //! (Phase 3.0).
 
+pub mod model;
+
+pub use model::{FeedPlaylist, FeedSection, FeedTrack, MixPlaylist, PlaylistType};
+
 // Convenience re-export so consumers can name `crusty_yt::Track`.
 pub use crusty_core::Track;
