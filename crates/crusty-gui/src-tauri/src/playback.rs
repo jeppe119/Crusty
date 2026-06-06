@@ -1,0 +1,1241 @@
+//! Playback orchestration for the GUI.
+//!
+//! A framework-agnostic port of the TUI's playback policy
+//! (`crusty-tui/src/ui/playback.rs` + the app.rs download-completion poll). It
+//! owns the [`Queue`], the (non-`Clone`) [`DownloadManager`], a
+//! [`PersistenceService`], and the pending/downloading state, and drives an
+//! injected [`Player`]. Side-effecting dependencies are abstracted behind the
+//! [`Player`], [`Downloads`], and [`StatusSink`] traits so the decision logic is
+//! unit-testable without a real audio device or `yt-dlp`.
+//!
+//! Concurrency: a single [`PlaybackController`] lives behind a
+//! `std::sync::Mutex` in `AppState`. Three entry points share it — transport
+//! commands, the 100ms download-poll task, and the `TrackEnded` hook in the
+//! engine event bridge. Every method here is **synchronous** (engine commands
+//! are fire-and-forget channel sends; `spawn_download` returns immediately), so
+//! the lock is held only briefly and never across an `.await`.
+
+use std::collections::HashMap;
+
+use crusty_core::config::{is_allowed_youtube_url, LOOKAHEAD_DOWNLOAD_COUNT};
+use crusty_core::persistence::MAX_HISTORY_SIZE;
+use crusty_core::{
+    DownloadManager, DownloadResult, EngineController, PersistenceService, PlayerSnapshot,
+    PlayerState, Queue, Track,
+};
+
+/// Cookie configuration passed to yt-dlp: `(use_cookies_from_browser, arg)`.
+pub type CookieConfig = Option<(bool, String)>;
+
+// ---------------------------------------------------------------------------
+// Trait seams (local traits over foreign types — orphan rule satisfied)
+// ---------------------------------------------------------------------------
+
+/// The audio sink the controller drives. Implemented by [`EngineController`];
+/// stubbed by a recording spy in tests.
+pub trait Player {
+    fn play(&self, path: String, title: String, artist: String, duration_secs: f64);
+    fn toggle_pause(&self);
+    fn stop(&self);
+    fn seek_to(&self, secs: f64);
+    fn set_volume(&self, volume: u32);
+    fn snapshot(&self) -> PlayerSnapshot;
+}
+
+/// The download/cache surface the controller uses. Implemented by
+/// [`DownloadManager`]; faked by an in-memory double in tests.
+pub trait Downloads {
+    fn get_cached_file(&self, video_id: &str) -> Option<String>;
+    fn is_cached(&self, video_id: &str) -> bool;
+    fn spawn_download(&self, track: &Track, cookie: CookieConfig) -> bool;
+    fn remove_from_cache(&self, video_id: &str);
+    fn ensure_next_tracks_ready(&self, next: &[&Track], cookie: CookieConfig);
+    fn get_cache_snapshot(&self) -> HashMap<String, String>;
+    fn poll_completion(&mut self) -> Option<DownloadResult>;
+}
+
+/// A background-origin status message (download finished/failed, resume,
+/// track-ended). Command-origin failures are returned as `Err(String)` instead.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlaybackStatus {
+    Info(String),
+    Error(String),
+}
+
+/// Sink for background-origin status messages. The real impl emits a Tauri
+/// `"playback-status"` event; tests record into a `Vec`.
+pub trait StatusSink {
+    fn emit(&self, status: PlaybackStatus);
+}
+
+// ---------------------------------------------------------------------------
+// Real impls
+// ---------------------------------------------------------------------------
+
+impl Player for EngineController {
+    fn play(&self, path: String, title: String, artist: String, duration_secs: f64) {
+        EngineController::play(self, path, title, artist, duration_secs);
+    }
+    fn toggle_pause(&self) {
+        EngineController::toggle_pause(self);
+    }
+    fn stop(&self) {
+        EngineController::stop(self);
+    }
+    fn seek_to(&self, secs: f64) {
+        EngineController::seek_to(self, secs);
+    }
+    fn set_volume(&self, volume: u32) {
+        EngineController::set_volume(self, volume);
+    }
+    fn snapshot(&self) -> PlayerSnapshot {
+        EngineController::snapshot(self)
+    }
+}
+
+impl Downloads for DownloadManager {
+    fn get_cached_file(&self, video_id: &str) -> Option<String> {
+        DownloadManager::get_cached_file(self, video_id)
+    }
+    fn is_cached(&self, video_id: &str) -> bool {
+        DownloadManager::is_cached(self, video_id)
+    }
+    fn spawn_download(&self, track: &Track, cookie: CookieConfig) -> bool {
+        DownloadManager::spawn_download(self, track, cookie)
+    }
+    fn remove_from_cache(&self, video_id: &str) {
+        DownloadManager::remove_from_cache(self, video_id);
+    }
+    fn ensure_next_tracks_ready(&self, next: &[&Track], cookie: CookieConfig) {
+        DownloadManager::ensure_next_tracks_ready(self, next, cookie);
+    }
+    fn get_cache_snapshot(&self) -> HashMap<String, String> {
+        DownloadManager::get_cache_snapshot(self)
+    }
+    fn poll_completion(&mut self) -> Option<DownloadResult> {
+        DownloadManager::poll_completion(self)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Controller
+// ---------------------------------------------------------------------------
+
+/// Owns the playback policy state and drives the injected dependencies.
+pub struct PlaybackController<P: Player, D: Downloads, S: StatusSink> {
+    queue: Queue,
+    downloads: D,
+    player: P,
+    persistence: PersistenceService,
+    status: S,
+    cookie_config: CookieConfig,
+    pending_play_track: Option<Track>,
+    currently_downloading: Option<String>,
+    /// Set when the download cache changed and needs persisting; the caller
+    /// drains it (via [`take_dirty_cache_snapshot`]) and writes OUTSIDE the lock.
+    cache_dirty: bool,
+}
+
+impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
+    /// Construct from injected dependencies.
+    pub fn new(
+        queue: Queue,
+        downloads: D,
+        player: P,
+        persistence: PersistenceService,
+        status: S,
+        cookie_config: CookieConfig,
+    ) -> Self {
+        Self {
+            queue,
+            downloads,
+            player,
+            persistence,
+            status,
+            cookie_config,
+            pending_play_track: None,
+            currently_downloading: None,
+            cache_dirty: false,
+        }
+    }
+
+    pub fn set_cookie_config(&mut self, cookie: CookieConfig) {
+        self.cookie_config = cookie;
+    }
+
+    pub fn queue_list(&self) -> Vec<Track> {
+        self.queue.get_queue_list()
+    }
+
+    /// Add a track to the end of the queue.
+    pub fn enqueue(&mut self, track: Track) {
+        self.queue.add(track);
+    }
+
+    /// Drain the dirty-cache flag, returning a snapshot to persist if the cache
+    /// changed since the last drain. The caller writes it to disk OUTSIDE the
+    /// lock (see `architect` change 1).
+    pub fn take_dirty_cache_snapshot(&mut self) -> Option<HashMap<String, String>> {
+        if self.cache_dirty {
+            self.cache_dirty = false;
+            Some(self.downloads.get_cache_snapshot())
+        } else {
+            None
+        }
+    }
+
+    /// Clear pending/in-flight play state. Called FIRST by every navigation
+    /// method so navigation always works (mirrors the TUI's critical ordering).
+    fn clear_pending(&mut self) {
+        self.pending_play_track = None;
+        self.currently_downloading = None;
+    }
+
+    /// CENTRAL play path: play from cache if present, else spawn a download and
+    /// mark the track pending. Verbatim policy port of the TUI.
+    pub fn play_track_from_cache_or_download(&mut self, track: &Track) {
+        if let Some(local_file) = self.downloads.get_cached_file(&track.video_id) {
+            if std::path::Path::new(&local_file).exists() {
+                self.player.play(
+                    local_file,
+                    track.title.clone(),
+                    track.uploader.clone(),
+                    track.duration as f64,
+                );
+                let next = self.queue.get_queue_slice(0, LOOKAHEAD_DOWNLOAD_COUNT);
+                self.downloads
+                    .ensure_next_tracks_ready(&next, self.cookie_config.clone());
+                return;
+            }
+            // Cache entry stale (file gone) — drop it and re-download.
+            self.downloads.remove_from_cache(&track.video_id);
+            self.spawn_pending(track);
+        } else if is_allowed_youtube_url(&track.url) {
+            self.spawn_pending(track);
+        } else {
+            self.status
+                .emit(PlaybackStatus::Error("Cannot play non-YouTube URL".to_string()));
+        }
+    }
+
+    /// Mark `track` pending and start its download; record the in-flight title.
+    fn spawn_pending(&mut self, track: &Track) {
+        self.pending_play_track = Some(track.clone());
+        if self
+            .downloads
+            .spawn_download(track, self.cookie_config.clone())
+        {
+            self.currently_downloading = Some(track.title.clone());
+        }
+    }
+
+    pub fn play_next(&mut self) -> Result<(), String> {
+        self.clear_pending();
+        if let Some(track) = self.queue.next() {
+            self.queue.limit_history(MAX_HISTORY_SIZE);
+            self.play_track_from_cache_or_download(&track);
+            Ok(())
+        } else {
+            Err("Queue is empty!".to_string())
+        }
+    }
+
+    pub fn play_previous(&mut self) -> Result<(), String> {
+        self.clear_pending();
+        if let Some(track) = self.queue.previous() {
+            self.queue.limit_history(MAX_HISTORY_SIZE);
+            self.play_track_from_cache_or_download(&track);
+            Ok(())
+        } else {
+            Err("No previous track!".to_string())
+        }
+    }
+
+    pub fn play_current_or_first(&mut self) -> Result<(), String> {
+        self.clear_pending();
+        let track = if let Some(current) = self.queue.get_current().cloned() {
+            current
+        } else if let Some(first) = self.queue.start_or_next() {
+            first
+        } else {
+            return Err("Queue is empty!".to_string());
+        };
+        self.play_track_from_cache_or_download(&track);
+        Ok(())
+    }
+
+    /// Smart play/pause: start the queue if nothing is current, reload a stopped
+    /// current track, else toggle pause. (The TUI's expanded-queue branch is
+    /// replaced by the explicit `play_track_at_index` command.)
+    pub fn toggle_pause_or_start(&mut self) -> Result<(), String> {
+        let has_current = self.queue.get_current().is_some();
+        // (Re)start playback when either: nothing is current but the queue has
+        // tracks (cold start), or playback is stopped while a current track
+        // exists (reload). Otherwise it's a live session → toggle pause.
+        let should_start = (!has_current && !self.queue.is_empty())
+            || (has_current && self.player.snapshot().state == PlayerState::Stopped);
+        if should_start {
+            self.play_current_or_first()
+        } else {
+            self.player.toggle_pause();
+            Ok(())
+        }
+    }
+
+    /// Play the queued track at `index`, making it the current track (removes
+    /// everything up to and including it). Replaces the TUI's "play selected".
+    pub fn play_track_at_index(&mut self, index: usize) -> Result<(), String> {
+        self.clear_pending();
+        let list = self.queue.get_queue_list();
+        if index >= list.len() {
+            return Err("Invalid selection".to_string());
+        }
+        let track = list[index].clone();
+        for _ in 0..=index {
+            self.queue.remove_at(0);
+        }
+        self.queue
+            .restore_queue(self.queue.get_queue_list(), Some(track.clone()));
+        self.play_track_from_cache_or_download(&track);
+        Ok(())
+    }
+
+    /// Handle a finished download (decision half of the poll loop). Plays the
+    /// freshly downloaded file if it's the pending track, surfaces failures,
+    /// then runs the RETRY-PENDING re-spawn. Marks the cache dirty.
+    pub fn handle_download_completion(
+        &mut self,
+        video_id: String,
+        result: Result<String, String>,
+    ) {
+        match result {
+            Ok(temp_path) => {
+                if let Some(track) = self.pending_play_track.clone() {
+                    if track.video_id == video_id {
+                        self.player.play(
+                            temp_path,
+                            track.title.clone(),
+                            track.uploader.clone(),
+                            track.duration as f64,
+                        );
+                        self.pending_play_track = None;
+                        self.currently_downloading = None;
+                        let next = self.queue.get_queue_slice(0, LOOKAHEAD_DOWNLOAD_COUNT);
+                        self.downloads
+                            .ensure_next_tracks_ready(&next, self.cookie_config.clone());
+                    }
+                }
+            }
+            Err(e) => {
+                if let Some(track) = self.pending_play_track.clone() {
+                    if track.video_id == video_id {
+                        self.status
+                            .emit(PlaybackStatus::Error(format!("Download failed: {e}")));
+                        self.pending_play_track = None;
+                        self.currently_downloading = None;
+                    }
+                }
+            }
+        }
+
+        self.retry_pending();
+        self.cache_dirty = true;
+    }
+
+    /// If a pending track is still waiting and nothing is downloading, re-spawn
+    /// its download. Guard copied verbatim from the TUI run loop.
+    fn retry_pending(&mut self) {
+        if let Some(pending) = self.pending_play_track.clone() {
+            if !self.downloads.is_cached(&pending.video_id)
+                && self.currently_downloading.is_none()
+                && self
+                    .downloads
+                    .spawn_download(&pending, self.cookie_config.clone())
+            {
+                self.currently_downloading = Some(pending.title.clone());
+            }
+        }
+    }
+
+    /// Production poll wrapper: pull one completed download (if any) and route it.
+    pub fn poll_downloads(&mut self) {
+        if let Some((video_id, result)) = self.downloads.poll_completion() {
+            self.handle_download_completion(video_id, result);
+        }
+    }
+
+    /// Auto-advance on natural track end (driven by the engine event bridge).
+    pub fn on_track_ended(&mut self) {
+        self.persistence.clear_playback_state();
+        if self.queue.is_empty() && self.queue.get_current().is_none() {
+            self.player.stop();
+            self.status.emit(PlaybackStatus::Info(
+                "Playback finished — queue is empty".to_string(),
+            ));
+        } else {
+            self.status
+                .emit(PlaybackStatus::Info("Track finished, playing next…".to_string()));
+            let _ = self.play_next();
+        }
+    }
+
+    /// Restore playback from saved state on startup (volume always; track only
+    /// if its cached file still exists on disk).
+    pub fn try_resume_playback(&mut self) {
+        let Some(saved) = self.persistence.load_playback_state() else {
+            return;
+        };
+
+        // Always restore volume, even if the track can't be resumed.
+        self.player.set_volume(saved.volume);
+
+        if saved.video_id.is_empty() {
+            return;
+        }
+        let Some(file_path) = self.downloads.get_cached_file(&saved.video_id) else {
+            return;
+        };
+        if !std::path::Path::new(&file_path).exists() {
+            return;
+        }
+
+        // PlaybackState does not persist the artist; empty until next track change.
+        self.player
+            .play(file_path, saved.title.clone(), String::new(), saved.duration);
+        if saved.position_secs > 1.0 {
+            self.player.seek_to(saved.position_secs);
+        }
+        self.status.emit(PlaybackStatus::Info(format!(
+            "Resumed '{}'",
+            saved.title
+        )));
+        self.persistence.clear_playback_state();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::fs;
+    use tempfile::TempDir;
+
+    // -- test doubles --------------------------------------------------------
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum PlayerCall {
+        Play {
+            path: String,
+            title: String,
+            artist: String,
+            duration: f64,
+        },
+        TogglePause,
+        Stop,
+        SeekTo(f64),
+        SetVolume(u32),
+    }
+
+    struct SpyPlayer {
+        calls: RefCell<Vec<PlayerCall>>,
+        snapshot: RefCell<PlayerSnapshot>,
+    }
+    impl SpyPlayer {
+        fn new() -> Self {
+            Self {
+                calls: RefCell::new(Vec::new()),
+                snapshot: RefCell::new(PlayerSnapshot::default()),
+            }
+        }
+        fn with_state(state: PlayerState) -> Self {
+            let s = Self::new();
+            s.snapshot.borrow_mut().state = state;
+            s
+        }
+        fn calls(&self) -> Vec<PlayerCall> {
+            self.calls.borrow().clone()
+        }
+        fn plays(&self) -> Vec<PlayerCall> {
+            self.calls
+                .borrow()
+                .iter()
+                .filter(|c| matches!(c, PlayerCall::Play { .. }))
+                .cloned()
+                .collect()
+        }
+    }
+    impl Player for SpyPlayer {
+        fn play(&self, path: String, title: String, artist: String, duration_secs: f64) {
+            self.calls.borrow_mut().push(PlayerCall::Play {
+                path,
+                title,
+                artist,
+                duration: duration_secs,
+            });
+        }
+        fn toggle_pause(&self) {
+            self.calls.borrow_mut().push(PlayerCall::TogglePause);
+        }
+        fn stop(&self) {
+            self.calls.borrow_mut().push(PlayerCall::Stop);
+        }
+        fn seek_to(&self, secs: f64) {
+            self.calls.borrow_mut().push(PlayerCall::SeekTo(secs));
+        }
+        fn set_volume(&self, volume: u32) {
+            self.calls.borrow_mut().push(PlayerCall::SetVolume(volume));
+        }
+        fn snapshot(&self) -> PlayerSnapshot {
+            self.snapshot.borrow().clone()
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum DownloadCall {
+        Spawn(String),
+        Remove(String),
+        EnsureNext(Vec<String>),
+    }
+
+    struct FakeDownloads {
+        cache: RefCell<HashMap<String, String>>,
+        calls: RefCell<Vec<DownloadCall>>,
+        spawn_returns: bool,
+        poll_queue: RefCell<VecDeque<DownloadResult>>,
+    }
+    impl FakeDownloads {
+        fn new() -> Self {
+            Self {
+                cache: RefCell::new(HashMap::new()),
+                calls: RefCell::new(Vec::new()),
+                spawn_returns: true,
+                poll_queue: RefCell::new(VecDeque::new()),
+            }
+        }
+        fn with_cached(mut self, video_id: &str, path: &str) -> Self {
+            self.cache
+                .borrow_mut()
+                .insert(video_id.to_string(), path.to_string());
+            self
+        }
+        fn spawn_returns(mut self, v: bool) -> Self {
+            self.spawn_returns = v;
+            self
+        }
+        fn queue_completion(&self, result: DownloadResult) {
+            self.poll_queue.borrow_mut().push_back(result);
+        }
+        fn calls(&self) -> Vec<DownloadCall> {
+            self.calls.borrow().clone()
+        }
+        fn spawn_count(&self) -> usize {
+            self.calls
+                .borrow()
+                .iter()
+                .filter(|c| matches!(c, DownloadCall::Spawn(_)))
+                .count()
+        }
+    }
+    impl Downloads for FakeDownloads {
+        fn get_cached_file(&self, video_id: &str) -> Option<String> {
+            self.cache.borrow().get(video_id).cloned()
+        }
+        fn is_cached(&self, video_id: &str) -> bool {
+            self.cache.borrow().contains_key(video_id)
+        }
+        fn spawn_download(&self, track: &Track, _cookie: CookieConfig) -> bool {
+            self.calls
+                .borrow_mut()
+                .push(DownloadCall::Spawn(track.video_id.clone()));
+            self.spawn_returns
+        }
+        fn remove_from_cache(&self, video_id: &str) {
+            self.cache.borrow_mut().remove(video_id);
+            self.calls
+                .borrow_mut()
+                .push(DownloadCall::Remove(video_id.to_string()));
+        }
+        fn ensure_next_tracks_ready(&self, next: &[&Track], _cookie: CookieConfig) {
+            self.calls.borrow_mut().push(DownloadCall::EnsureNext(
+                next.iter().map(|t| t.video_id.clone()).collect(),
+            ));
+        }
+        fn get_cache_snapshot(&self) -> HashMap<String, String> {
+            self.cache.borrow().clone()
+        }
+        fn poll_completion(&mut self) -> Option<DownloadResult> {
+            self.poll_queue.borrow_mut().pop_front()
+        }
+    }
+
+    struct RecordingSink {
+        msgs: RefCell<Vec<PlaybackStatus>>,
+    }
+    impl RecordingSink {
+        fn new() -> Self {
+            Self {
+                msgs: RefCell::new(Vec::new()),
+            }
+        }
+        fn msgs(&self) -> Vec<PlaybackStatus> {
+            self.msgs.borrow().clone()
+        }
+        fn errors(&self) -> Vec<String> {
+            self.msgs
+                .borrow()
+                .iter()
+                .filter_map(|m| match m {
+                    PlaybackStatus::Error(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+        fn infos(&self) -> Vec<String> {
+            self.msgs
+                .borrow()
+                .iter()
+                .filter_map(|m| match m {
+                    PlaybackStatus::Info(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+    impl StatusSink for RecordingSink {
+        fn emit(&self, status: PlaybackStatus) {
+            self.msgs.borrow_mut().push(status);
+        }
+    }
+
+    // -- helpers -------------------------------------------------------------
+
+    type TestController = PlaybackController<SpyPlayer, FakeDownloads, RecordingSink>;
+
+    fn track(id: &str, url: &str) -> Track {
+        Track::new(
+            id.to_string(),
+            format!("Title {id}"),
+            180,
+            format!("Artist {id}"),
+            url.to_string(),
+        )
+    }
+    /// A track with a valid (allowlisted) YouTube URL.
+    fn yt_track(id: &str) -> Track {
+        track(id, &format!("https://www.youtube.com/watch?v={id}"))
+    }
+
+    fn make(
+        player: SpyPlayer,
+        downloads: FakeDownloads,
+        tmp: &TempDir,
+    ) -> (TestController, ()) {
+        let persistence = PersistenceService::from_dir(tmp.path().to_path_buf());
+        let ctrl = PlaybackController::new(
+            Queue::new(),
+            downloads,
+            player,
+            persistence,
+            RecordingSink::new(),
+            Some((true, "chrome".to_string())),
+        );
+        (ctrl, ())
+    }
+
+    // Convenience accessors into private fields (tests are in-module).
+    impl TestController {
+        fn t_pending(&self) -> Option<String> {
+            self.pending_play_track.as_ref().map(|t| t.video_id.clone())
+        }
+        fn t_downloading(&self) -> Option<String> {
+            self.currently_downloading.clone()
+        }
+    }
+
+    // === play_track_from_cache_or_download =================================
+
+    #[test]
+    fn cache_hit_plays_and_ensures_lookahead() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("a.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("a", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+
+        let t = yt_track("a");
+        c.play_track_from_cache_or_download(&t);
+
+        let plays = c.player.plays();
+        assert_eq!(plays.len(), 1);
+        assert_eq!(
+            plays[0],
+            PlayerCall::Play {
+                path: file.to_str().unwrap().to_string(),
+                title: "Title a".into(),
+                artist: "Artist a".into(),
+                duration: 180.0,
+            }
+        );
+        assert!(c.t_pending().is_none());
+        assert!(c.t_downloading().is_none());
+        assert!(c
+            .downloads
+            .calls()
+            .iter()
+            .any(|x| matches!(x, DownloadCall::EnsureNext(_))));
+        assert_eq!(c.downloads.spawn_count(), 0);
+    }
+
+    #[test]
+    fn cache_entry_but_missing_file_removes_and_spawns() {
+        let tmp = TempDir::new().unwrap();
+        // Path recorded in cache but file does NOT exist on disk.
+        let missing = tmp.path().join("gone.opus");
+        let dl = FakeDownloads::new().with_cached("a", missing.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+
+        c.play_track_from_cache_or_download(&yt_track("a"));
+
+        assert!(c.player.plays().is_empty());
+        assert!(c
+            .downloads
+            .calls()
+            .contains(&DownloadCall::Remove("a".into())));
+        assert_eq!(c.t_pending().as_deref(), Some("a"));
+        assert_eq!(c.downloads.spawn_count(), 1);
+        assert_eq!(c.t_downloading().as_deref(), Some("Title a"));
+    }
+
+    #[test]
+    fn cache_miss_file_spawn_false_leaves_downloading_none() {
+        let tmp = TempDir::new().unwrap();
+        let missing = tmp.path().join("gone.opus");
+        let dl = FakeDownloads::new()
+            .with_cached("a", missing.to_str().unwrap())
+            .spawn_returns(false);
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+
+        c.play_track_from_cache_or_download(&yt_track("a"));
+
+        assert_eq!(c.t_pending().as_deref(), Some("a"));
+        assert!(c.t_downloading().is_none());
+    }
+
+    #[test]
+    fn not_cached_allowed_url_sets_pending_and_spawns() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+
+        c.play_track_from_cache_or_download(&yt_track("a"));
+
+        assert!(c.player.plays().is_empty());
+        assert_eq!(c.t_pending().as_deref(), Some("a"));
+        assert_eq!(c.downloads.spawn_count(), 1);
+        assert_eq!(c.t_downloading().as_deref(), Some("Title a"));
+    }
+
+    #[test]
+    fn not_cached_disallowed_url_errors_no_spawn() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+
+        c.play_track_from_cache_or_download(&track("a", "https://evil.example.com/x"));
+
+        assert!(c.player.plays().is_empty());
+        assert_eq!(c.downloads.spawn_count(), 0);
+        assert!(c.t_pending().is_none());
+        assert_eq!(
+            c.status.errors(),
+            vec!["Cannot play non-YouTube URL".to_string()]
+        );
+    }
+
+    // === play_next / play_previous =========================================
+
+    #[test]
+    fn play_next_clears_pending_first_then_plays() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("b.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("b", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("b"));
+        // Seed stale pending state that must be cleared.
+        c.pending_play_track = Some(yt_track("stale"));
+        c.currently_downloading = Some("stale".into());
+
+        c.play_next().unwrap();
+
+        // Next track was a cache hit → it plays, and pending stays cleared
+        // (proving the clear-first ran; a cache hit never sets pending).
+        assert_eq!(c.player.plays().len(), 1);
+        assert!(c.t_pending().is_none());
+        assert!(c.t_downloading().is_none());
+    }
+
+    #[test]
+    fn play_next_empty_queue_errors() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        assert_eq!(c.play_next(), Err("Queue is empty!".to_string()));
+        assert!(c.player.plays().is_empty());
+    }
+
+    #[test]
+    fn play_next_limits_history() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("cur.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("cur", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        // Overfill history beyond MAX_HISTORY_SIZE.
+        for i in 0..(MAX_HISTORY_SIZE + 20) {
+            c.queue.add_to_history(yt_track(&format!("h{i}")));
+        }
+        c.enqueue(yt_track("cur"));
+
+        c.play_next().unwrap();
+
+        assert!(c.queue.get_history().len() <= MAX_HISTORY_SIZE);
+    }
+
+    #[test]
+    fn play_previous_clears_pending_first() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("p.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("p", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        // Build history so previous() yields something: play two, go back.
+        c.queue.add_to_history(yt_track("p"));
+        // Make "p" the previous by setting a current then going back.
+        c.enqueue(yt_track("cur"));
+        let _ = c.queue.start_or_next();
+        c.pending_play_track = Some(yt_track("stale"));
+
+        let _ = c.play_previous();
+        assert!(c.t_pending().is_none());
+    }
+
+    #[test]
+    fn play_previous_no_history_errors() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        assert_eq!(c.play_previous(), Err("No previous track!".to_string()));
+    }
+
+    // === play_current_or_first =============================================
+
+    #[test]
+    fn play_current_or_first_uses_current() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("cur.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("cur", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("cur"));
+        let _ = c.queue.start_or_next(); // make "cur" current
+
+        c.play_current_or_first().unwrap();
+        assert_eq!(c.player.plays().len(), 1);
+    }
+
+    #[test]
+    fn play_current_or_first_starts_first_when_no_current() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("f.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("f", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("f"));
+
+        c.play_current_or_first().unwrap();
+        assert_eq!(c.player.plays().len(), 1);
+    }
+
+    #[test]
+    fn play_current_or_first_empty_errors() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        assert_eq!(c.play_current_or_first(), Err("Queue is empty!".to_string()));
+    }
+
+    #[test]
+    fn play_current_or_first_clears_pending() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("f.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("f", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("f"));
+        c.pending_play_track = Some(yt_track("stale"));
+
+        c.play_current_or_first().unwrap();
+        assert!(c.t_pending().is_none());
+    }
+
+    // === toggle_pause_or_start =============================================
+
+    #[test]
+    fn toggle_nothing_current_queue_nonempty_plays_first() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("f.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("f", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("f"));
+
+        c.toggle_pause_or_start().unwrap();
+        assert_eq!(c.player.plays().len(), 1);
+        assert!(!c.player.calls().contains(&PlayerCall::TogglePause));
+    }
+
+    #[test]
+    fn toggle_stopped_with_current_reloads() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("f.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("f", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::with_state(PlayerState::Stopped), dl, &tmp);
+        c.enqueue(yt_track("f"));
+        let _ = c.queue.start_or_next(); // "f" is current
+
+        c.toggle_pause_or_start().unwrap();
+        assert_eq!(c.player.plays().len(), 1);
+    }
+
+    #[test]
+    fn toggle_playing_toggles_pause() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("f.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("f", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::with_state(PlayerState::Playing), dl, &tmp);
+        c.enqueue(yt_track("f"));
+        let _ = c.queue.start_or_next();
+
+        c.toggle_pause_or_start().unwrap();
+        assert!(c.player.plays().is_empty());
+        assert!(c.player.calls().contains(&PlayerCall::TogglePause));
+    }
+
+    // === play_track_at_index ===============================================
+
+    #[test]
+    fn play_track_at_index_valid_plays_selected() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("t2.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("t2", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("t0"));
+        c.enqueue(yt_track("t1"));
+        c.enqueue(yt_track("t2"));
+
+        c.play_track_at_index(2).unwrap();
+        let plays = c.player.plays();
+        assert_eq!(plays.len(), 1);
+        match &plays[0] {
+            PlayerCall::Play { title, .. } => assert_eq!(title, "Title t2"),
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn play_track_at_index_out_of_bounds_errors() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.enqueue(yt_track("t0"));
+        assert_eq!(c.play_track_at_index(5), Err("Invalid selection".to_string()));
+        assert!(c.player.plays().is_empty());
+    }
+
+    #[test]
+    fn play_track_at_index_clears_pending() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("t0.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("t0", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("t0"));
+        c.pending_play_track = Some(yt_track("stale"));
+
+        c.play_track_at_index(0).unwrap();
+        assert!(c.t_pending().is_none());
+    }
+
+    // === handle_download_completion — Ok ===================================
+
+    #[test]
+    fn completion_ok_matching_pending_plays_and_clears() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.enqueue(yt_track("a"));
+        c.pending_play_track = Some(yt_track("a"));
+        c.currently_downloading = Some("Title a".into());
+
+        c.handle_download_completion("a".into(), Ok("/tmp/a.opus".into()));
+
+        let plays = c.player.plays();
+        assert_eq!(plays.len(), 1);
+        match &plays[0] {
+            PlayerCall::Play { path, title, .. } => {
+                assert_eq!(path, "/tmp/a.opus");
+                assert_eq!(title, "Title a");
+            }
+            _ => panic!(),
+        }
+        assert!(c.t_pending().is_none());
+        assert!(c.t_downloading().is_none());
+        assert!(c
+            .downloads
+            .calls()
+            .iter()
+            .any(|x| matches!(x, DownloadCall::EnsureNext(_))));
+    }
+
+    #[test]
+    fn completion_ok_nonmatching_does_not_play() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+
+        c.handle_download_completion("other".into(), Ok("/tmp/other.opus".into()));
+        assert!(c.player.plays().is_empty());
+        assert_eq!(c.t_pending().as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn completion_ok_no_pending_does_not_play() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.handle_download_completion("a".into(), Ok("/tmp/a.opus".into()));
+        assert!(c.player.plays().is_empty());
+    }
+
+    // === handle_download_completion — Err ==================================
+
+    #[test]
+    fn completion_err_matching_sets_error_and_clears() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+        c.currently_downloading = Some("Title a".into());
+
+        c.handle_download_completion("a".into(), Err("boom".into()));
+        assert!(c.t_pending().is_none());
+        assert!(c.t_downloading().is_none());
+        assert!(c.status.errors().iter().any(|e| e.contains("boom")));
+    }
+
+    #[test]
+    fn completion_err_nonmatching_keeps_pending() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+
+        c.handle_download_completion("other".into(), Err("boom".into()));
+        assert_eq!(c.t_pending().as_deref(), Some("a"));
+    }
+
+    // === RETRY PENDING =====================================================
+
+    #[test]
+    fn retry_pending_respawns_when_not_cached_and_idle() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        // pending "a" still not cached; currently_downloading None after a
+        // non-matching completion → retry should re-spawn "a".
+        c.pending_play_track = Some(yt_track("a"));
+        c.currently_downloading = None;
+
+        c.handle_download_completion("other".into(), Ok("/tmp/other.opus".into()));
+        assert!(c
+            .downloads
+            .calls()
+            .contains(&DownloadCall::Spawn("a".into())));
+        assert_eq!(c.t_downloading().as_deref(), Some("Title a"));
+    }
+
+    #[test]
+    fn retry_pending_skipped_when_downloading() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+        c.currently_downloading = Some("Title a".into());
+
+        c.handle_download_completion("other".into(), Err("x".into()));
+        assert_eq!(c.downloads.spawn_count(), 0);
+    }
+
+    #[test]
+    fn retry_pending_skipped_when_cached() {
+        let tmp = TempDir::new().unwrap();
+        let dl = FakeDownloads::new().with_cached("a", "/tmp/a.opus");
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+        c.currently_downloading = None;
+
+        c.handle_download_completion("other".into(), Err("x".into()));
+        assert_eq!(c.downloads.spawn_count(), 0);
+    }
+
+    // === cache persistence =================================================
+
+    #[test]
+    fn completion_ok_marks_cache_dirty() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+        c.handle_download_completion("a".into(), Ok("/tmp/a.opus".into()));
+        assert!(c.take_dirty_cache_snapshot().is_some());
+    }
+
+    #[test]
+    fn completion_err_marks_cache_dirty() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+        c.handle_download_completion("a".into(), Err("x".into()));
+        assert!(c.take_dirty_cache_snapshot().is_some());
+    }
+
+    // === try_resume_playback ===============================================
+
+    fn save_state(p: &PersistenceService, st: crusty_core::PlaybackState) {
+        p.save_playback_state(&st).unwrap();
+    }
+    fn pstate(video_id: &str, pos: f64, vol: u32) -> crusty_core::PlaybackState {
+        crusty_core::PlaybackState {
+            video_id: video_id.to_string(),
+            position_secs: pos,
+            title: format!("Title {video_id}"),
+            duration: 180.0,
+            volume: vol,
+        }
+    }
+
+    #[test]
+    fn resume_always_restores_volume() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        save_state(&c.persistence, pstate("", 0.0, 42));
+        c.try_resume_playback();
+        assert!(c.player.calls().contains(&PlayerCall::SetVolume(42)));
+    }
+
+    #[test]
+    fn resume_empty_video_id_no_play() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        save_state(&c.persistence, pstate("", 0.0, 50));
+        c.try_resume_playback();
+        assert!(c.player.plays().is_empty());
+    }
+
+    #[test]
+    fn resume_cache_hit_plays_and_seeks() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("a.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("a", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        save_state(&c.persistence, pstate("a", 30.0, 70));
+
+        c.try_resume_playback();
+        assert_eq!(c.player.plays().len(), 1);
+        assert!(c.player.calls().contains(&PlayerCall::SeekTo(30.0)));
+        assert!(c.status.infos().iter().any(|m| m.contains("Resumed")));
+        // saved state cleared
+        assert!(c.persistence.load_playback_state().is_none());
+    }
+
+    #[test]
+    fn resume_low_position_no_seek() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("a.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("a", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        save_state(&c.persistence, pstate("a", 0.5, 70));
+
+        c.try_resume_playback();
+        assert_eq!(c.player.plays().len(), 1);
+        assert!(!c
+            .player
+            .calls()
+            .iter()
+            .any(|x| matches!(x, PlayerCall::SeekTo(_))));
+    }
+
+    #[test]
+    fn resume_no_cache_entry_no_play() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        save_state(&c.persistence, pstate("a", 30.0, 70));
+        c.try_resume_playback();
+        assert!(c.player.plays().is_empty());
+    }
+
+    #[test]
+    fn resume_cache_entry_missing_file_no_play() {
+        let tmp = TempDir::new().unwrap();
+        let missing = tmp.path().join("gone.opus");
+        let dl = FakeDownloads::new().with_cached("a", missing.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        save_state(&c.persistence, pstate("a", 30.0, 70));
+        c.try_resume_playback();
+        assert!(c.player.plays().is_empty());
+    }
+
+    #[test]
+    fn resume_no_saved_state_noop() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.try_resume_playback();
+        assert!(c.player.calls().is_empty());
+    }
+
+    // === on_track_ended ====================================================
+
+    #[test]
+    fn track_ended_nonempty_advances() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("n.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("n", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("n"));
+
+        c.on_track_ended();
+        assert_eq!(c.player.plays().len(), 1);
+    }
+
+    #[test]
+    fn track_ended_empty_stops() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.on_track_ended();
+        assert!(c.player.calls().contains(&PlayerCall::Stop));
+        assert!(c.player.plays().is_empty());
+    }
+
+    // === poll_downloads wiring =============================================
+
+    #[test]
+    fn poll_downloads_routes_completion() {
+        let tmp = TempDir::new().unwrap();
+        let dl = FakeDownloads::new();
+        dl.queue_completion(("a".to_string(), Ok("/tmp/a.opus".to_string())));
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+
+        c.poll_downloads();
+        assert_eq!(c.player.plays().len(), 1);
+    }
+}

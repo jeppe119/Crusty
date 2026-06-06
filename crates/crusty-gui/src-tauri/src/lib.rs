@@ -11,6 +11,7 @@
 
 mod commands;
 mod dto;
+mod playback;
 mod state;
 
 use tauri::{Emitter, Manager};
