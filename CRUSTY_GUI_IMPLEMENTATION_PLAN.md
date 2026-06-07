@@ -552,8 +552,10 @@ seek_relative,...}`, `serve_mpris`, `fetch_my_mix`, `is_allowed_youtube_url`, `M
   `load_queue_from_disk()` (URL-validated restore + startup prefetch) + `abort_downloads()`.
   Wired: `setup()` does cleanup_old_downloads → load_queue → resume; `CloseRequested` hook does
   abort + save. 11 TDD tests, rust-reviewer APPROVE. Covers H1/H2/H3 + M10 + M-prefetch + M-cleanup.
-- **P2 — Remove-from-queue.** No delete in GUI. `Queue::remove_at` already exists → new
-  `remove_from_queue(index)` command + delete button in `Queue.svelte`.
+- ~~**P2 — Remove-from-queue.**~~ ✅ DONE (3.3c-2). `remove_from_queue(index)` + `clear_queue`
+  commands + per-row delete button + Clear button in `Queue.svelte`. Bundled M-dedup
+  (enqueue skips duplicates via new `Queue::contains_video_id`; new `Queue::clear`). Both
+  reviewers APPROVE; core additive (TUI untouched). Also covers M-dedup.
 - **P3 — Keyboard controls.** GUI has ~none. Need a global `keydown` handler in `+page.svelte`
   mapping Space/n/p/←→ (seek)/↑↓ (volume, +Shift=×5)/j-k (list nav)/Enter/`/`/Esc/`?` to store
   actions. (Full TUI keymap captured in the audit — Section A.)
