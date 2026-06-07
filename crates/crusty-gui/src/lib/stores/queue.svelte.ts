@@ -16,6 +16,9 @@ class QueueStore {
   tracks = $state<Track[]>([]);
   current = $state<Track | null>(null);
 
+  // -- history (newest first) --
+  history = $state<Track[]>([]);
+
   // -- shared --
   error = $state<string | null>(null);
   /** Transient informational notice (e.g. "Already in queue"). */
@@ -91,6 +94,40 @@ class QueueStore {
     } catch (err) {
       if (!(err instanceof NotInTauriError)) this.error = errorMessage(err);
     }
+  }
+
+  /** Reload the played-track history (newest first). */
+  async refreshHistory(): Promise<void> {
+    try {
+      this.history = await invokeCommand<Track[]>('get_history');
+    } catch (err) {
+      if (!(err instanceof NotInTauriError)) this.error = errorMessage(err);
+    }
+  }
+
+  /** Re-play a track from history by its newest-first index. */
+  async playFromHistory(index: number): Promise<void> {
+    await this.#run(() => invokeCommand<boolean>('play_from_history', { index }));
+    await this.refresh();
+  }
+
+  /** Clear the played-track history. */
+  async clearHistory(): Promise<void> {
+    await this.#run(() => invokeCommand<void>('clear_history'));
+    await this.refreshHistory();
+  }
+
+  /** Fetch a playlist URL and add its tracks to the queue (skipping dupes). */
+  async loadPlaylistUrl(url: string): Promise<void> {
+    const trimmed = url.trim();
+    if (trimmed.length === 0) return;
+    this.notice = null;
+    let added = 0;
+    await this.#run(async () => {
+      added = await invokeCommand<number>('enqueue_playlist_url', { url: trimmed });
+    });
+    if (!this.error) this.notice = `Added ${added} track${added === 1 ? '' : 's'} from playlist`;
+    await this.refresh();
   }
 
   /** Smart play/pause: start the queue, reload, or toggle pause. */

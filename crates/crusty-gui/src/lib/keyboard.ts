@@ -15,7 +15,7 @@ const SEEK_STEP = 10;
 /** Side-effects the handler needs from the page (tab switch, search focus, help). */
 export interface KeyContext {
   /** Switch to a tab. */
-  setTab: (tab: 'search' | 'queue' | 'library') => void;
+  setTab: (tab: 'search' | 'queue' | 'history' | 'library') => void;
   /** Focus the search input (after switching to the Search tab). */
   focusSearch: () => void;
   /** Toggle the help overlay. */

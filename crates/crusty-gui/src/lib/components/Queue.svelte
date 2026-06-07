@@ -17,9 +17,41 @@
   const currentLabel = $derived(
     player.isPlaying ? 'Now playing' : player.isPaused ? 'Paused' : 'Up next',
   );
+
+  let playlistUrl = $state('');
+  let loadingPlaylist = $state(false);
+
+  async function onLoadPlaylist(e: SubmitEvent): Promise<void> {
+    e.preventDefault();
+    if (playlistUrl.trim().length === 0) return;
+    loadingPlaylist = true;
+    try {
+      await queue.loadPlaylistUrl(playlistUrl);
+      playlistUrl = '';
+    } finally {
+      loadingPlaylist = false;
+    }
+  }
 </script>
 
 <section class="flex h-full flex-col gap-3">
+  <form class="join w-full" onsubmit={onLoadPlaylist}>
+    <input
+      class="input input-bordered input-sm join-item w-full"
+      type="url"
+      placeholder="Add a YouTube/YT Music playlist URL…"
+      bind:value={playlistUrl}
+      aria-label="Playlist URL"
+    />
+    <button class="btn btn-sm btn-primary join-item" type="submit" disabled={loadingPlaylist}>
+      {#if loadingPlaylist}
+        <span class="loading loading-spinner loading-xs"></span>
+      {:else}
+        Add
+      {/if}
+    </button>
+  </form>
+
   {#if queue.current}
     <div class="bg-primary/10 border-primary/30 flex items-center gap-3 rounded-box border p-3">
       <Play class="text-primary size-5 shrink-0" />

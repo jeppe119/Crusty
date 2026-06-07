@@ -63,6 +63,19 @@ pub async fn get_playlist_as_tracks(
     run_blocking(move || fetch_playlist_tracks(&url, cookies)).await
 }
 
+/// Fetch a playlist URL and add its tracks to the queue (skipping duplicates).
+/// Returns the number of tracks actually added. The yt-dlp fetch runs on the
+/// blocking pool OUTSIDE the controller lock; only the enqueue is held briefly.
+#[tauri::command]
+pub async fn enqueue_playlist_url(
+    state: tauri::State<'_, AppState>,
+    url: String,
+) -> Result<usize, String> {
+    let cookies = state.with_playback(|pb| pb.cookie_config());
+    let tracks = run_blocking(move || fetch_playlist_tracks(&url, cookies)).await?;
+    Ok(state.with_playback(|pb| pb.enqueue_tracks(tracks)))
+}
+
 /// Run a blocking closure on the runtime's blocking pool and flatten the join
 /// error into the command's `Result<T, String>`.
 async fn run_blocking<T, F>(f: F) -> Result<T, String>

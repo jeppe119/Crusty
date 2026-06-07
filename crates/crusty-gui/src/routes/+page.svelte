@@ -2,13 +2,14 @@
   import PlayerBar from '$lib/components/PlayerBar.svelte';
   import Search from '$lib/components/Search.svelte';
   import Queue from '$lib/components/Queue.svelte';
+  import History from '$lib/components/History.svelte';
   import Feed from '$lib/components/Feed.svelte';
   import AccountPicker from '$lib/components/AccountPicker.svelte';
   import { tick } from 'svelte';
   import { player } from '$lib/stores/player.svelte';
   import { handleKey, SHORTCUTS, type KeyContext } from '$lib/keyboard';
 
-  type Tab = 'search' | 'queue' | 'library';
+  type Tab = 'search' | 'queue' | 'history' | 'library';
   let tab = $state<Tab>('search');
   let helpOpen = $state(false);
   let helpDialog = $state<HTMLDialogElement | null>(null);
@@ -102,6 +103,15 @@
     >
     <button
       role="tab"
+      id="tab-history"
+      aria-selected={tab === 'history'}
+      aria-controls="panel-history"
+      class="tab"
+      class:tab-active={tab === 'history'}
+      onclick={() => (tab = 'history')}>History</button
+    >
+    <button
+      role="tab"
       id="tab-library"
       aria-selected={tab === 'library'}
       aria-controls="panel-library"
@@ -123,6 +133,10 @@
     {:else if tab === 'queue'}
       <div role="tabpanel" tabindex="-1" id="panel-queue" aria-labelledby="tab-queue" class="h-full">
         <Queue />
+      </div>
+    {:else if tab === 'history'}
+      <div role="tabpanel" tabindex="-1" id="panel-history" aria-labelledby="tab-history" class="h-full">
+        <History />
       </div>
     {:else}
       <div role="tabpanel" tabindex="-1" id="panel-library" aria-labelledby="tab-library" class="h-full">

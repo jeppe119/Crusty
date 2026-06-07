@@ -67,6 +67,28 @@ pub fn clear_queue(state: tauri::State<'_, AppState>) {
     state.with_playback(|pb| pb.clear_queue());
 }
 
+/// Return the played-track history, newest first.
+#[tauri::command]
+pub fn get_history(state: tauri::State<'_, AppState>) -> Vec<Track> {
+    state.with_playback(|pb| pb.history())
+}
+
+/// Clear the played-track history.
+#[tauri::command]
+pub fn clear_history(state: tauri::State<'_, AppState>) {
+    state.with_playback(|pb| pb.clear_history());
+}
+
+/// Re-play a track from history by its newest-first index. Returns `false` if
+/// the index is out of range.
+#[tauri::command]
+pub async fn play_from_history(
+    state: tauri::State<'_, AppState>,
+    index: usize,
+) -> Result<bool, String> {
+    Ok(state.with_playback(|pb| pb.play_from_history(index)))
+}
+
 /// Return the current queue + current track for rendering.
 #[tauri::command]
 pub fn get_queue(state: tauri::State<'_, AppState>) -> QueueDto {

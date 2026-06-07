@@ -26,6 +26,7 @@ beforeEach(() => {
   queue.searched = false;
   queue.tracks = [];
   queue.current = null;
+  queue.history = [];
   queue.error = null;
   queue.notice = null;
   feed.sections = [];
@@ -81,6 +82,38 @@ describe('queue.removeAt', () => {
     await queue.removeAt(2);
     expect(invokeCommand).toHaveBeenCalledWith('remove_from_queue', { index: 2 });
     expect(invokeCommand).toHaveBeenCalledWith('get_queue');
+  });
+});
+
+describe('queue history', () => {
+  it('refreshHistory loads from get_history', async () => {
+    const t = { video_id: 'h', title: 'H', duration: 1, uploader: 'u', url: 'x', local_file: null };
+    invokeCommand.mockResolvedValueOnce([t]);
+    await queue.refreshHistory();
+    expect(invokeCommand).toHaveBeenCalledWith('get_history');
+    expect(queue.history).toEqual([t]);
+  });
+
+  it('playFromHistory invokes with the index', async () => {
+    invokeCommand.mockResolvedValueOnce(true).mockResolvedValueOnce({ tracks: [], current: null });
+    await queue.playFromHistory(3);
+    expect(invokeCommand).toHaveBeenCalledWith('play_from_history', { index: 3 });
+  });
+});
+
+describe('queue.loadPlaylistUrl', () => {
+  it('skips blank URLs', async () => {
+    await queue.loadPlaylistUrl('   ');
+    expect(invokeCommand).not.toHaveBeenCalled();
+  });
+
+  it('trims, invokes enqueue_playlist_url, and sets a notice', async () => {
+    invokeCommand.mockResolvedValueOnce(5).mockResolvedValueOnce({ tracks: [], current: null });
+    await queue.loadPlaylistUrl('  https://music.youtube.com/playlist?list=PL1  ');
+    expect(invokeCommand).toHaveBeenCalledWith('enqueue_playlist_url', {
+      url: 'https://music.youtube.com/playlist?list=PL1',
+    });
+    expect(queue.notice).toBe('Added 5 tracks from playlist');
   });
 });
 

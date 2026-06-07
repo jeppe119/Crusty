@@ -191,6 +191,32 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
         self.queue.get_current().cloned()
     }
 
+    /// Played-track history, newest first (the queue stores it oldest→newest).
+    #[must_use]
+    pub fn history(&self) -> Vec<Track> {
+        let mut h = self.queue.get_history().to_vec();
+        h.reverse();
+        h
+    }
+
+    /// Clear the played-track history.
+    pub fn clear_history(&mut self) {
+        self.queue.clear_history();
+    }
+
+    /// Re-play a track from history (by index into the newest-first list as
+    /// returned by [`history`]). Enqueues it next-up if not already present,
+    /// then plays it. Returns `false` if the index is out of range.
+    pub fn play_from_history(&mut self, index: usize) -> bool {
+        let hist = self.history();
+        let Some(track) = hist.get(index).cloned() else {
+            return false;
+        };
+        self.clear_pending();
+        self.play_track_from_cache_or_download(&track);
+        true
+    }
+
     /// Add a track to the end of the queue, skipping it if a track with the
     /// same `video_id` is already queued or currently playing (dedup, matching
     /// the TUI). Returns `true` if the track was added, `false` if skipped.
@@ -200,6 +226,14 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
         }
         self.queue.add(track);
         true
+    }
+
+    /// Enqueue many tracks (e.g. an expanded playlist), skipping duplicates.
+    /// Returns the number actually added.
+    pub fn enqueue_tracks(&mut self, tracks: Vec<Track>) -> usize {
+        tracks
+            .into_iter()
+            .fold(0usize, |n, t| n + usize::from(self.enqueue(t)))
     }
 
     /// Remove the queued track at `index` (0-based, upcoming tracks only — does
@@ -1283,6 +1317,62 @@ mod tests {
         c.clear_queue();
         assert!(c.queue_list().is_empty());
         assert_eq!(c.current_track().unwrap().video_id, "a");
+    }
+
+    #[test]
+    fn enqueue_tracks_adds_all_and_dedups() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.enqueue(yt_track("a"));
+        let added = c.enqueue_tracks(vec![yt_track("a"), yt_track("b"), yt_track("c")]);
+        assert_eq!(added, 2); // "a" is a duplicate
+        assert_eq!(c.queue_list().len(), 3);
+    }
+
+    // === history ===========================================================
+
+    #[test]
+    fn history_returns_newest_first() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.queue.add_to_history(yt_track("old"));
+        c.queue.add_to_history(yt_track("new"));
+        let h = c.history();
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].video_id, "new");
+        assert_eq!(h[1].video_id, "old");
+    }
+
+    #[test]
+    fn clear_history_empties_it() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.queue.add_to_history(yt_track("a"));
+        c.clear_history();
+        assert!(c.history().is_empty());
+    }
+
+    #[test]
+    fn play_from_history_plays_newest_first_index() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("h.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("new", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.queue.add_to_history(yt_track("old"));
+        c.queue.add_to_history(yt_track("new"));
+
+        assert!(c.play_from_history(0)); // index 0 = newest = "new"
+        let plays = c.player.plays();
+        assert_eq!(plays.len(), 1);
+    }
+
+    #[test]
+    fn play_from_history_out_of_bounds_returns_false() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        assert!(!c.play_from_history(0));
+        assert!(c.player.plays().is_empty());
     }
 
     // === play_track_at_index ===============================================
