@@ -585,16 +585,18 @@ seek_relative,...}`, `serve_mpris`, `fetch_my_mix`, `is_allowed_youtube_url`, `M
   (rust H1 + frontend HIGH fixed).
 
 ### MED — feature completeness
-- **M-mix — My Mix / personal mixes panel** (`fetch_my_mix` exists; surface in Library).
+- **M-mix — My Mix / personal mixes panel** — ⏳ `get_my_mix` command + `MixPlaylistDto` DONE
+  (3.3c-5); Library UI panel still to surface it.
 - **M-feedcache — Feed disk cache (30-min TTL)** — port `CacheStore`; GUI currently re-fetches
   yt-dlp every Library open.
-- **M-dedup — Queue dedup** (needs `Queue::contains_video_id`).
-- **M-musiconly — Music-only >7min filter toggle** (`MAX_TRACK_DURATION_SECS` exists).
-- **M-prefetch — Startup prefetch** current+next 5 (`STARTUP_DOWNLOAD_COUNT`, `ensure_next_tracks_ready`).
-- **M-cleanup — `cleanup_old_downloads()` on startup.**
-- **M-playnow — Feed "play now"** (clears queue, plays one track).
-- **M-imported — ✓ on already-imported playlists.**
-- **M-searchclear — clear search query after submit.**
+- ~~**M-dedup — Queue dedup**~~ ✅ DONE (3.3c-2).
+- ~~**M-musiconly — Music-only >7min filter toggle**~~ ✅ DONE (3.3c-5; Search toggle).
+- ~~**M-prefetch — Startup prefetch** current+next 5~~ ✅ DONE (3.3c-1).
+- ~~**M-cleanup — `cleanup_old_downloads()` on startup.**~~ ✅ DONE (3.3c-1).
+- ~~**M-playnow — "play now"** (clears queue, plays one track)~~ ✅ DONE (3.3c-5; on search results).
+- **M-imported — ✓ on already-imported playlists.** ⬜ deferred (frontend Set tracking).
+- ~~**M-searchclear**~~ ❌ WON'T DO — intentional GUI divergence (persistent search box keeps
+  the query so the user can refine; the TUI cleared it only because its search modal vanished).
 
 ### LOW — polish
 MPRIS (→ folds into 3.4) · help overlay (`?`) · cache-stats indicator (`active_count`/`cached_count`)
