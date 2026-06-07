@@ -510,6 +510,18 @@ beyond MPRIS · lyrics · multi-window · auto-update · Windows/macOS bundles (
 
 ---
 
+## 3.4 live smoke-test feedback — NEXT SESSION START HERE
+
+Validated 3.4 on Hyprland/Wayland: exit-to-tray + restore work; MPRIS/tray functional.
+Two follow-ups for next session:
+- **[HIGH-UX] Queue management + Library "feel off"** — needs a focused look (exact
+  symptoms TBD — re-run and observe: queue reorder/refresh timing? library expand/add
+  behavior? badge state? duplicate/ordering?). Start here next session: reproduce, narrow,
+  fix. Most of the app is "decent".
+- **[LOW] `libayatana-appindicator` deprecation warning** at tray init — `libayatana-
+  appindicator-glib` (AUR 2.0.1-2) is the GTK-free successor. System-dep concern, not
+  Crusty code; logged in TECH_DEBT for the 3.6 packaging pass.
+
 ## 3.3 live smoke-test feedback (punch list) — captured after first real-window run
 
 Run: `cd crates/crusty-gui && bun run tauri dev` (note: bare `bun tauri dev` fails — must be

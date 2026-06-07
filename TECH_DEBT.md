@@ -275,3 +275,12 @@ APPROVE, no CRITICAL/HIGH. MEDIUMs fixed in-phase (Raise marshalled to main thre
   saved on those paths. Pre-existing (the 3.3c-1 CloseRequested handler had the same gap).
   If durability matters later: a SIGTERM handler that calls `app.exit(0)`, or periodic
   state checkpointing. `crates/crusty-gui/src-tauri/src/lib.rs`.
+
+- **[LOW] `libayatana-appindicator` is deprecated** — at runtime the tray logs:
+  `libayatana-appindicator-WARNING: libayatana-appindicator is deprecated. Please use
+  libayatana-appindicator-glib in newly written code.` The GTK-free successor
+  `libayatana-appindicator-glib` (2.0.1-2) IS available on the AUR. Tray works fine today;
+  this is a system-dep/link concern, not Crusty code. When/if Tauri's `tray-icon` links
+  the `-glib` variant (or via a feature), switch the documented system dep. For now the
+  warning is cosmetic. Track for the 3.6 packaging/SETUP pass. (Tauri 2.11.2 + current
+  libappindicator link cleanly — see plan §pinned versions.)
