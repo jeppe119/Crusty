@@ -73,7 +73,8 @@ class PlayerStore {
     });
 
     // Background-origin status from the orchestrator: `[kind, message]`.
-    const unStatus = await listen<[string, string]>('playback-status', (e) => {
+    type StatusKind = 'downloading' | 'download-finished' | 'error' | 'info';
+    const unStatus = await listen<[StatusKind, string]>('playback-status', (e) => {
       const [kind, message] = e.payload;
       switch (kind) {
         case 'downloading':
@@ -89,6 +90,10 @@ class PlayerStore {
         case 'info':
           // Transient; the snapshot stream reflects the resulting state.
           break;
+        default:
+          if (import.meta.env.DEV) {
+            console.warn('[player] unknown playback-status kind:', kind);
+          }
       }
     });
     this.#unlisteners.push(unSnap, unEvt, unStatus);
