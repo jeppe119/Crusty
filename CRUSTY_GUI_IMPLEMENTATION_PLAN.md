@@ -546,15 +546,11 @@ seek_relative,...}`, `serve_mpris`, `fetch_my_mix`, `is_allowed_youtube_url`, `M
 `STARTUP_DOWNLOAD_COUNT`, `FEED_CACHE_TTL_SECS`.
 
 ### HIGH — data loss / broken core workflow
-- **P1 — Lifecycle persistence (THE BIG ONE).** GUI never saves on close and never loads the queue
-  on startup → every session starts empty, position/volume/history lost. TUI saves all of it in its
-  quit handler (`tui app.rs:576–613`) and loads on startup (`app.rs:225–338`).
-  GUI fix: a `WindowEvent::CloseRequested` handler in `lib.rs` that (under the controller lock,
-  snapshot-then-write-outside per architect rule) `save_queue` + `save_history` +
-  `save_playback_state` + `abort_all`; and in `setup()` after `try_resume_playback`, a
-  `load_queue` → `restore_queue` (validate URLs) + push history; frontend `queue.refresh()` after.
-  Covers H1/H2/H3 + M10 (abort on close). Orchestrator needs a `save_state()` helper +
-  `PlaybackState` capture from the live snapshot.
+- ~~**P1 — Lifecycle persistence (THE BIG ONE).**~~ ✅ DONE (3.3c-1). Orchestrator `save_state()`
+  (PlaybackState from live snapshot + history + queue, best-effort error collection) +
+  `load_queue_from_disk()` (URL-validated restore + startup prefetch) + `abort_downloads()`.
+  Wired: `setup()` does cleanup_old_downloads → load_queue → resume; `CloseRequested` hook does
+  abort + save. 11 TDD tests, rust-reviewer APPROVE. Covers H1/H2/H3 + M10 + M-prefetch + M-cleanup.
 - **P2 — Remove-from-queue.** No delete in GUI. `Queue::remove_at` already exists → new
   `remove_from_queue(index)` command + delete button in `Queue.svelte`.
 - **P3 — Keyboard controls.** GUI has ~none. Need a global `keydown` handler in `+page.svelte`
