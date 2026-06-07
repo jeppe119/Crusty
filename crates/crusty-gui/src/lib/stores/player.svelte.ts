@@ -11,6 +11,12 @@ type UnlistenFn = () => void;
 class PlayerStore {
   snapshot = $state<Snapshot>({ ...EMPTY_SNAPSHOT });
   lastError = $state<string | null>(null);
+  /**
+   * Title of the track currently being downloaded before it can play, or
+   * `null` when nothing is downloading. Drives the "Downloading…" indicator so
+   * the silent gap while fetching an uncached track is visible to the user.
+   */
+  downloading = $state<string | null>(null);
 
   #unlisteners: UnlistenFn[] = [];
   #started = false;
@@ -65,7 +71,27 @@ class PlayerStore {
           break;
       }
     });
-    this.#unlisteners.push(unSnap, unEvt);
+
+    // Background-origin status from the orchestrator: `[kind, message]`.
+    const unStatus = await listen<[string, string]>('playback-status', (e) => {
+      const [kind, message] = e.payload;
+      switch (kind) {
+        case 'downloading':
+          this.downloading = message;
+          break;
+        case 'download-finished':
+          this.downloading = null;
+          break;
+        case 'error':
+          this.downloading = null;
+          this.lastError = message;
+          break;
+        case 'info':
+          // Transient; the snapshot stream reflects the resulting state.
+          break;
+      }
+    });
+    this.#unlisteners.push(unSnap, unEvt, unStatus);
 
     // Prime with the current snapshot in case the first emit raced this listen.
     try {

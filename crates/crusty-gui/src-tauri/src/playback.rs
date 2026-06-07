@@ -60,6 +60,12 @@ pub trait Downloads {
 pub enum PlaybackStatus {
     Info(String),
     Error(String),
+    /// The track the user is waiting to hear is downloading; carries its title
+    /// so the UI can show a "Downloading…" indicator while audio is fetched.
+    DownloadStarted(String),
+    /// The pending download finished (and is now playing) or was abandoned —
+    /// the UI should clear any "Downloading…" indicator.
+    DownloadFinished,
 }
 
 /// Sink for background-origin status messages. The real impl emits a Tauri
@@ -239,6 +245,8 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
             .spawn_download(track, self.cookie_config.clone())
         {
             self.currently_downloading = Some(track.title.clone());
+            self.status
+                .emit(PlaybackStatus::DownloadStarted(track.title.clone()));
         }
     }
 
@@ -333,6 +341,7 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
                         );
                         self.pending_play_track = None;
                         self.currently_downloading = None;
+                        self.status.emit(PlaybackStatus::DownloadFinished);
                         let next = self.queue.get_queue_slice(0, LOOKAHEAD_DOWNLOAD_COUNT);
                         self.downloads
                             .ensure_next_tracks_ready(&next, self.cookie_config.clone());
@@ -346,6 +355,7 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
                             .emit(PlaybackStatus::Error(format!("Download failed: {e}")));
                         self.pending_play_track = None;
                         self.currently_downloading = None;
+                        self.status.emit(PlaybackStatus::DownloadFinished);
                     }
                 }
             }
@@ -366,6 +376,8 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
                     .spawn_download(&pending, self.cookie_config.clone())
             {
                 self.currently_downloading = Some(pending.title.clone());
+                self.status
+                    .emit(PlaybackStatus::DownloadStarted(pending.title.clone()));
             }
         }
     }
@@ -615,6 +627,23 @@ mod tests {
                 })
                 .collect()
         }
+        fn downloads_started(&self) -> Vec<String> {
+            self.msgs
+                .borrow()
+                .iter()
+                .filter_map(|m| match m {
+                    PlaybackStatus::DownloadStarted(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+        fn download_finished_count(&self) -> usize {
+            self.msgs
+                .borrow()
+                .iter()
+                .filter(|m| matches!(m, PlaybackStatus::DownloadFinished))
+                .count()
+        }
     }
     impl StatusSink for RecordingSink {
         fn emit(&self, status: PlaybackStatus) {
@@ -763,6 +792,92 @@ mod tests {
             c.status.errors(),
             vec!["Cannot play non-YouTube URL".to_string()]
         );
+    }
+
+    // === download-progress status ==========================================
+
+    #[test]
+    fn spawn_emits_download_started_with_title() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+
+        c.play_track_from_cache_or_download(&yt_track("a"));
+
+        assert_eq!(c.status.downloads_started(), vec!["Title a".to_string()]);
+    }
+
+    #[test]
+    fn spawn_does_not_emit_download_started_when_spawn_fails() {
+        let tmp = TempDir::new().unwrap();
+        let dl = FakeDownloads::new().spawn_returns(false);
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+
+        c.play_track_from_cache_or_download(&yt_track("a"));
+
+        assert!(c.status.downloads_started().is_empty());
+    }
+
+    #[test]
+    fn cache_hit_emits_no_download_status() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("a.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("a", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+
+        c.play_track_from_cache_or_download(&yt_track("a"));
+
+        assert!(c.status.downloads_started().is_empty());
+        assert_eq!(c.status.download_finished_count(), 0);
+    }
+
+    #[test]
+    fn completion_of_pending_emits_download_finished() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+
+        c.handle_download_completion("a".to_string(), Ok("/tmp/a.opus".to_string()));
+
+        assert_eq!(c.status.download_finished_count(), 1);
+        assert_eq!(c.player.plays().len(), 1);
+    }
+
+    #[test]
+    fn failed_download_emits_download_finished_and_error() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+
+        c.handle_download_completion("a".to_string(), Err("boom".to_string()));
+
+        assert_eq!(c.status.download_finished_count(), 1);
+        assert!(c.status.errors().iter().any(|e| e.contains("boom")));
+    }
+
+    #[test]
+    fn completion_of_non_pending_emits_no_download_finished() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+
+        // A different track's download lands (lookahead prefetch) — must not
+        // clear the indicator for the track the user is still waiting on.
+        c.handle_download_completion("other".to_string(), Ok("/tmp/other.opus".to_string()));
+
+        assert_eq!(c.status.download_finished_count(), 0);
+    }
+
+    #[test]
+    fn retry_pending_emits_download_started() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.pending_play_track = Some(yt_track("a"));
+        // currently_downloading is None + not cached -> retry re-spawns.
+
+        c.retry_pending();
+
+        assert_eq!(c.status.downloads_started(), vec!["Title a".to_string()]);
     }
 
     // === play_next / play_previous =========================================

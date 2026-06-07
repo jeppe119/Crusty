@@ -27,12 +27,20 @@
 <div class="bg-base-200 border-base-300 flex items-center gap-4 border-t px-4 py-3">
   <!-- Now playing -->
   <div class="min-w-0 flex-1">
-    <div class="truncate font-medium" title={player.snapshot.title}>
-      {player.snapshot.title || 'Nothing playing'}
-    </div>
-    <div class="text-base-content/60 truncate text-sm" title={player.snapshot.artist}>
-      {player.snapshot.artist || '—'}
-    </div>
+    {#if player.downloading}
+      <div class="text-primary flex items-center gap-2 truncate font-medium">
+        <span class="loading loading-spinner loading-xs"></span>
+        <span class="truncate" title={player.downloading}>Downloading: {player.downloading}</span>
+      </div>
+      <div class="text-base-content/60 truncate text-sm">Fetching audio…</div>
+    {:else}
+      <div class="truncate font-medium" title={player.snapshot.title}>
+        {player.snapshot.title || 'Nothing playing'}
+      </div>
+      <div class="text-base-content/60 truncate text-sm" title={player.snapshot.artist}>
+        {player.snapshot.artist || '—'}
+      </div>
+    {/if}
   </div>
 
   <!-- Transport -->

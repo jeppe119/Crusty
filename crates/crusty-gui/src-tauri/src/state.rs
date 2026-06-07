@@ -50,9 +50,13 @@ impl AppStatusSink {
 
 impl StatusSink for AppStatusSink {
     fn emit(&self, status: PlaybackStatus) {
+        // (kind, message): the frontend matches on `kind`. "downloading" carries
+        // the track title; "download-finished" clears the indicator (no message).
         let (kind, message) = match status {
             PlaybackStatus::Info(m) => ("info", m),
             PlaybackStatus::Error(m) => ("error", m),
+            PlaybackStatus::DownloadStarted(title) => ("downloading", title),
+            PlaybackStatus::DownloadFinished => ("download-finished", String::new()),
         };
         let _ = self.app.emit(PLAYBACK_STATUS_EVENT, (kind, message));
     }
