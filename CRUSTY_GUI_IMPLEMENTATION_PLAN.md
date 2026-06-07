@@ -577,10 +577,12 @@ seek_relative,...}`, `serve_mpris`, `fetch_my_mix`, `is_allowed_youtube_url`, `M
   (Shift ±5%), `/` focus search, `?`/Esc help overlay (native `<dialog>`, focus trap +
   return). Interactive-target + modifier guards (HIGH a11y fix from review). 16 unit
   tests. (List-nav j/k + Enter deferred — clicking covers it; revisit if needed.)
-- **P4 — History view.** Loaded into the queue object but never surfaced. New `get_history`
-  command + History tab/panel; `clear_history`/`remove_history_at` already public.
-- **P5 — Load playlist from URL.** `get_playlist_as_tracks` already exists → just a URL input
-  modal + wire (TUI `l` key).
+- ~~**P4 — History view.**~~ ✅ DONE (3.3c-4). History tab + `History.svelte` (replay-on-click,
+  Clear); orchestrator `history`/`clear_history`/`play_from_history` (sets current — no
+  now-playing/resume desync); `get_history`/`clear_history`/`play_from_history` commands.
+- ~~**P5 — Load playlist from URL.**~~ ✅ DONE (3.3c-4). Playlist-URL form in `Queue.svelte` →
+  `enqueue_playlist_url` (fetch outside lock, dedup-enqueue) → `enqueue_tracks`. Both reviewed
+  (rust H1 + frontend HIGH fixed).
 
 ### MED — feature completeness
 - **M-mix — My Mix / personal mixes panel** (`fetch_my_mix` exists; surface in Library).
