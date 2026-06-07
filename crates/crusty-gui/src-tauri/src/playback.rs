@@ -206,6 +206,14 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
     /// Clear pending/in-flight play state. Called FIRST by every navigation
     /// method so navigation always works (mirrors the TUI's critical ordering).
     fn clear_pending(&mut self) {
+        // If a download the user was waiting on is being abandoned by this
+        // navigation, tell the UI to drop the "Downloading…" indicator. Guard on
+        // `currently_downloading` — the exact mirror of the DownloadStarted emit
+        // condition — so a cache-hit navigation (nothing downloading) is silent.
+        // If the post-clear path re-spawns, ordering stays clean: Finished → Started.
+        if self.currently_downloading.is_some() {
+            self.status.emit(PlaybackStatus::DownloadFinished);
+        }
         self.pending_play_track = None;
         self.currently_downloading = None;
     }
@@ -864,6 +872,41 @@ mod tests {
         // A different track's download lands (lookahead prefetch) — must not
         // clear the indicator for the track the user is still waiting on.
         c.handle_download_completion("other".to_string(), Ok("/tmp/other.opus".to_string()));
+
+        assert_eq!(c.status.download_finished_count(), 0);
+    }
+
+    #[test]
+    fn clear_pending_during_download_emits_download_finished() {
+        // Navigating away while a download is in flight, landing on a cache hit
+        // (next path does NOT re-spawn), must still clear the spinner.
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("b.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("b", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("b"));
+        c.pending_play_track = Some(yt_track("a"));
+        c.currently_downloading = Some("Title a".to_string());
+
+        c.play_next().unwrap();
+
+        assert_eq!(c.status.download_finished_count(), 1);
+        assert!(c.t_downloading().is_none());
+    }
+
+    #[test]
+    fn clear_pending_with_nothing_downloading_is_silent() {
+        // A cache-hit navigation (no in-flight download) must NOT emit a
+        // spurious DownloadFinished.
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("b.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("b", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("b"));
+
+        c.play_next().unwrap();
 
         assert_eq!(c.status.download_finished_count(), 0);
     }
