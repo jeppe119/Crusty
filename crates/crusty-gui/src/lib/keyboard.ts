@@ -28,6 +28,9 @@ export interface KeyContext {
 export interface KeyLike {
   key: string;
   shiftKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
   /** The element the event targets — used to skip shortcuts while typing. */
   target: EventTarget | null;
 }
@@ -44,6 +47,23 @@ function isEditable(target: EventTarget | null): boolean {
   );
 }
 
+/**
+ * True if the target is any interactive element where Space/Arrow keys already
+ * have a browser-native or ARIA meaning (button activation, tab navigation).
+ * We must NOT hijack those keys there, or we'd break tab switching, button
+ * presses, and the ARIA Tabs arrow pattern.
+ */
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (isEditable(target)) return true;
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.tagName === 'BUTTON' || target.tagName === 'A') return true;
+  const role = target.getAttribute('role');
+  return (
+    role !== null &&
+    ['button', 'link', 'tab', 'menuitem', 'option', 'combobox'].includes(role)
+  );
+}
+
 function adjustVolume(delta: number): void {
   const next = Math.max(0, Math.min(100, player.snapshot.volume + delta));
   player.setVolume(next);
@@ -56,13 +76,23 @@ function adjustVolume(delta: number): void {
  * can dismiss overlays.
  */
 export function handleKey(e: KeyLike, ctx: KeyContext): boolean {
-  // Escape works everywhere (e.g. to close help even from a focused field).
+  // Escape works everywhere, but inside a text field let the browser keep its
+  // native Escape (clear/blur) — only consume it when it actually closed help.
   if (e.key === 'Escape') {
-    return ctx.closeHelp();
+    const closed = ctx.closeHelp();
+    if (closed && isEditable(e.target)) return false;
+    return closed;
   }
 
-  // Never steal keystrokes from text inputs.
-  if (isEditable(e.target)) return false;
+  // Never claim OS/browser modifier combinations (Ctrl/Cmd/Alt + key).
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+
+  // Space and Arrows have native button/ARIA-tab semantics on interactive
+  // elements — don't hijack them there. Character keys (n/p) only conflict with
+  // typing, so they use the narrower text-input guard below.
+  const needsInteractiveGuard = e.key === ' ' || e.key.startsWith('Arrow');
+  if (needsInteractiveGuard && isInteractiveTarget(e.target)) return false;
+  if (!needsInteractiveGuard && isEditable(e.target)) return false;
 
   switch (e.key) {
     case ' ': // Space — smart play/pause
@@ -103,7 +133,7 @@ export const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: 'Space', action: 'Play / pause' },
   { keys: 'n', action: 'Next track' },
   { keys: 'p', action: 'Previous track' },
-  { keys: '← / →', action: 'Seek ∓10s' },
+  { keys: '← / →', action: 'Seek ±10s' },
   { keys: '↑ / ↓', action: 'Volume ±1% (Shift: ±5%)' },
   { keys: '/', action: 'Search' },
   { keys: '?', action: 'Toggle this help' },

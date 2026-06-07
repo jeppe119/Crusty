@@ -4,12 +4,34 @@
   import Queue from '$lib/components/Queue.svelte';
   import Feed from '$lib/components/Feed.svelte';
   import AccountPicker from '$lib/components/AccountPicker.svelte';
+  import { tick } from 'svelte';
   import { player } from '$lib/stores/player.svelte';
   import { handleKey, SHORTCUTS, type KeyContext } from '$lib/keyboard';
 
   type Tab = 'search' | 'queue' | 'library';
   let tab = $state<Tab>('search');
   let helpOpen = $state(false);
+  let helpDialog = $state<HTMLDialogElement | null>(null);
+  /** The element to restore focus to when the help dialog closes. */
+  let helpReturnFocus: HTMLElement | null = null;
+
+  // Drive the native <dialog> from `helpOpen`: showModal() gives a browser
+  // focus-trap + Esc handling; close() fires its `onclose`.
+  $effect(() => {
+    if (!helpDialog) return;
+    if (helpOpen && !helpDialog.open) helpDialog.showModal();
+    else if (!helpOpen && helpDialog.open) helpDialog.close();
+  });
+
+  function openHelp(): void {
+    helpReturnFocus = document.activeElement as HTMLElement | null;
+    helpOpen = true;
+  }
+  function closeHelpAndRestore(): void {
+    helpOpen = false;
+    helpReturnFocus?.focus();
+    helpReturnFocus = null;
+  }
 
   // Wire the engine bridge once the webview is up; tear down on unmount/HMR so
   // a re-created store singleton can cleanly re-register its listeners.
@@ -21,13 +43,18 @@
   const keyContext: KeyContext = {
     setTab: (t) => (tab = t),
     focusSearch: () => {
-      // The Search panel is now visible; focus its input on the next tick.
-      queueMicrotask(() => document.getElementById('search-input')?.focus());
+      // Wait for the Search panel to render after the tab switch, then focus.
+      void tick().then(() => {
+        (document.getElementById('search-input') as HTMLInputElement | null)?.focus();
+      });
     },
-    toggleHelp: () => (helpOpen = !helpOpen),
+    toggleHelp: () => {
+      if (helpOpen) closeHelpAndRestore();
+      else openHelp();
+    },
     closeHelp: () => {
       if (!helpOpen) return false;
-      helpOpen = false;
+      closeHelpAndRestore();
       return true;
     },
   };
@@ -47,7 +74,7 @@
     <button
       class="btn btn-sm btn-ghost btn-circle"
       aria-label="Keyboard shortcuts"
-      onclick={() => (helpOpen = true)}
+      onclick={openHelp}
     >
       ?
     </button>
@@ -107,32 +134,32 @@
   <PlayerBar />
 </div>
 
-{#if helpOpen}
-  <!-- Keyboard shortcuts overlay -->
-  <div
-    class="modal modal-open"
-    role="dialog"
-    aria-modal="true"
-    aria-label="Keyboard shortcuts"
-  >
-    <div class="modal-box max-w-sm">
-      <h3 class="mb-3 text-lg font-bold">Keyboard shortcuts</h3>
-      <ul class="flex flex-col gap-1">
-        {#each SHORTCUTS as s (s.keys)}
-          <li class="flex items-center justify-between gap-4 text-sm">
-            <kbd class="kbd kbd-sm">{s.keys}</kbd>
-            <span class="text-base-content/70">{s.action}</span>
-          </li>
-        {/each}
-      </ul>
-      <div class="modal-action">
-        <button class="btn btn-sm" onclick={() => (helpOpen = false)}>Close</button>
-      </div>
+<!-- Keyboard shortcuts overlay: a native <dialog> for a browser-provided focus
+     trap + Esc handling. `helpOpen` drives showModal/close; closing always goes
+     through closeHelpAndRestore to return focus to the trigger. -->
+<dialog
+  class="modal"
+  aria-labelledby="shortcuts-heading"
+  bind:this={helpDialog}
+  onclose={() => {
+    if (helpOpen) closeHelpAndRestore();
+  }}
+>
+  <div class="modal-box max-w-sm">
+    <h3 id="shortcuts-heading" class="mb-3 text-lg font-bold">Keyboard shortcuts</h3>
+    <ul class="flex flex-col gap-1">
+      {#each SHORTCUTS as s (s.keys)}
+        <li class="flex items-center justify-between gap-4 text-sm">
+          <kbd class="kbd kbd-sm">{s.keys}</kbd>
+          <span class="text-base-content/70">{s.action}</span>
+        </li>
+      {/each}
+    </ul>
+    <div class="modal-action">
+      <button class="btn btn-sm" onclick={closeHelpAndRestore}>Close</button>
     </div>
-    <button
-      class="modal-backdrop"
-      aria-label="Close shortcuts"
-      onclick={() => (helpOpen = false)}
-    ></button>
   </div>
-{/if}
+  <form method="dialog" class="modal-backdrop">
+    <button aria-label="Close shortcuts">close</button>
+  </form>
+</dialog>

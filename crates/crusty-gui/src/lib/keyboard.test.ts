@@ -22,7 +22,15 @@ vi.mock('$lib/stores/queue.svelte', () => ({ queue: queueMock }));
 import { handleKey, type KeyContext, type KeyLike } from './keyboard';
 
 function key(k: string, opts: Partial<KeyLike> = {}): KeyLike {
-  return { key: k, shiftKey: false, target: null, ...opts };
+  return {
+    key: k,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    target: null,
+    ...opts,
+  };
 }
 
 function makeCtx(): KeyContext & { _help: boolean } {
@@ -119,15 +127,54 @@ describe('handleKey ignores typing', () => {
     expect(queueMock.playOrPause).not.toHaveBeenCalled();
   });
 
-  it('still allows Escape while typing', () => {
-    const ctx = makeCtx();
-    (ctx.closeHelp as ReturnType<typeof vi.fn>).mockReturnValue(true);
-    const input = document.createElement('input');
-    expect(handleKey(key('Escape', { target: input }), ctx)).toBe(true);
-  });
-
   it('returns false for unmapped keys', () => {
     const ctx = makeCtx();
     expect(handleKey(key('z'), ctx)).toBe(false);
+  });
+});
+
+describe('handleKey interactive-target guard', () => {
+  it('does not hijack Space on a focused button', () => {
+    const ctx = makeCtx();
+    const btn = document.createElement('button');
+    expect(handleKey(key(' ', { target: btn }), ctx)).toBe(false);
+    expect(queueMock.playOrPause).not.toHaveBeenCalled();
+  });
+
+  it('does not hijack Arrows on a role=tab element', () => {
+    const ctx = makeCtx();
+    const tab = document.createElement('div');
+    tab.setAttribute('role', 'tab');
+    expect(handleKey(key('ArrowRight', { target: tab }), ctx)).toBe(false);
+    expect(playerMock.seekRelative).not.toHaveBeenCalled();
+  });
+
+  it('still allows n/p on a focused button (no native conflict)', () => {
+    const ctx = makeCtx();
+    const btn = document.createElement('button');
+    expect(handleKey(key('n', { target: btn }), ctx)).toBe(true);
+    expect(queueMock.playNext).toHaveBeenCalledOnce();
+  });
+});
+
+describe('handleKey modifier guard', () => {
+  it('ignores Ctrl/Cmd/Alt combinations', () => {
+    const ctx = makeCtx();
+    expect(handleKey(key('n', { ctrlKey: true }), ctx)).toBe(false);
+    expect(handleKey(key('ArrowRight', { metaKey: true }), ctx)).toBe(false);
+    expect(handleKey(key(' ', { altKey: true }), ctx)).toBe(false);
+    expect(queueMock.playNext).not.toHaveBeenCalled();
+    expect(playerMock.seekRelative).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleKey Escape in input', () => {
+  it('does not preventDefault for Escape inside a text field even if it closed help', () => {
+    const ctx = makeCtx();
+    (ctx.closeHelp as ReturnType<typeof vi.fn>).mockReturnValue(true);
+    const input = document.createElement('input');
+    // closeHelp ran, but we let the browser keep native Escape in the field.
+    expect(handleKey(key('Escape', { target: input }), ctx)).toBe(false);
+    expect(ctx.closeHelp).toHaveBeenCalledOnce();
   });
 });
