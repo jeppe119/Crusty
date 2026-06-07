@@ -522,6 +522,75 @@ Backlog (do before/with 3.6 polish):
 
 ---
 
+## 3.3c — Full TUI→GUI feature-parity backlog (from two `explore` deep-dives)
+
+Two read-only audits produced this: (1) TUI feature/keymap inventory vs GUI; (2) `crusty-core`/
+`crusty-yt` public-API surface. **Key finding: ~95% of parity is GUI wiring over EXISTING public
+APIs.** Only a handful of trivial core additions + one `CacheStore` port are net-new Rust.
+
+### Net-new shared-crate code required (small, TDD in core)
+| Item | Add to | Size | Needed by |
+|------|--------|------|-----------|
+| `Queue::clear(&mut self)` | core/queue.rs | ~3 ln | clear-queue |
+| `Queue::contains_video_id(&self, &str) -> bool` | core/queue.rs | ~5 ln | enqueue dedup |
+| `Queue::move_track(from, to)` | core/queue.rs | ~15 ln | drag-reorder (post-v1) |
+| `impl From<FeedTrack> for Track` | yt/model.rs | ~10 ln | feed enqueue (de-dup TS hand-roll) |
+| `DownloadManager::active_video_ids() -> Vec<String>` | core/download.rs | ~5 ln | cache-stats titles (optional) |
+| Port `CacheStore<T>` (TTL + schema ver) → **pub** | TUI→core | ~150 ln | feed disk cache (M2) |
+
+Everything else below = pure GUI (Tauri command / orchestrator wiring / Svelte). Already-public
+APIs confirmed: `Queue::{remove_at,get_history,clear_history,remove_history_at,restore_queue}`,
+all `PersistenceService::{save,load}_{queue,history,playback_state}`, `DownloadManager::{abort_all,
+cleanup_old_downloads,active_count,cached_count,trigger_hover_download}`, `EngineController::{seek_to,
+seek_relative,...}`, `serve_mpris`, `fetch_my_mix`, `is_allowed_youtube_url`, `MAX_TRACK_DURATION_SECS`,
+`STARTUP_DOWNLOAD_COUNT`, `FEED_CACHE_TTL_SECS`.
+
+### HIGH — data loss / broken core workflow
+- **P1 — Lifecycle persistence (THE BIG ONE).** GUI never saves on close and never loads the queue
+  on startup → every session starts empty, position/volume/history lost. TUI saves all of it in its
+  quit handler (`tui app.rs:576–613`) and loads on startup (`app.rs:225–338`).
+  GUI fix: a `WindowEvent::CloseRequested` handler in `lib.rs` that (under the controller lock,
+  snapshot-then-write-outside per architect rule) `save_queue` + `save_history` +
+  `save_playback_state` + `abort_all`; and in `setup()` after `try_resume_playback`, a
+  `load_queue` → `restore_queue` (validate URLs) + push history; frontend `queue.refresh()` after.
+  Covers H1/H2/H3 + M10 (abort on close). Orchestrator needs a `save_state()` helper +
+  `PlaybackState` capture from the live snapshot.
+- **P2 — Remove-from-queue.** No delete in GUI. `Queue::remove_at` already exists → new
+  `remove_from_queue(index)` command + delete button in `Queue.svelte`.
+- **P3 — Keyboard controls.** GUI has ~none. Need a global `keydown` handler in `+page.svelte`
+  mapping Space/n/p/←→ (seek)/↑↓ (volume, +Shift=×5)/j-k (list nav)/Enter/`/`/Esc/`?` to store
+  actions. (Full TUI keymap captured in the audit — Section A.)
+- **P4 — History view.** Loaded into the queue object but never surfaced. New `get_history`
+  command + History tab/panel; `clear_history`/`remove_history_at` already public.
+- **P5 — Load playlist from URL.** `get_playlist_as_tracks` already exists → just a URL input
+  modal + wire (TUI `l` key).
+
+### MED — feature completeness
+- **M-mix — My Mix / personal mixes panel** (`fetch_my_mix` exists; surface in Library).
+- **M-feedcache — Feed disk cache (30-min TTL)** — port `CacheStore`; GUI currently re-fetches
+  yt-dlp every Library open.
+- **M-dedup — Queue dedup** (needs `Queue::contains_video_id`).
+- **M-musiconly — Music-only >7min filter toggle** (`MAX_TRACK_DURATION_SECS` exists).
+- **M-prefetch — Startup prefetch** current+next 5 (`STARTUP_DOWNLOAD_COUNT`, `ensure_next_tracks_ready`).
+- **M-cleanup — `cleanup_old_downloads()` on startup.**
+- **M-playnow — Feed "play now"** (clears queue, plays one track).
+- **M-imported — ✓ on already-imported playlists.**
+- **M-searchclear — clear search query after submit.**
+
+### LOW — polish
+MPRIS (→ folds into 3.4) · help overlay (`?`) · cache-stats indicator (`active_count`/`cached_count`)
+· status auto-clear (5s) · feed detail pane + playlist-type color · hover-download on far jumps ·
+AccountPicker keyboard nav · blocking "sign in" CTA when unauthenticated · playback visualizer.
+
+### Suggested execution order
+**3.3c-1:** P1 lifecycle persistence (highest impact, fixes the data-loss you hit) →
+**3.3c-2:** P2 remove + M-dedup + the trivial core `Queue` additions (one TDD batch) →
+**3.3c-3:** P3 keyboard controls → **3.3c-4:** P4 history view + P5 URL load →
+**3.3c-5:** MED batch (My Mix, feed cache, music-only, prefetch, cleanup). Then **3.4** (tray+MPRIS),
+**3.5** (theming), **3.6** (polish + remaining LOW).
+
+---
+
 ## Risk table
 
 | Risk | Likelihood | Impact | Mitigation |
