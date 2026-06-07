@@ -17,6 +17,14 @@ Automated coverage (already green, not repeated here): `cargo test --workspace`
 
 ---
 
+## 0. Robustness notes (observed, passing)
+
+- **Audio output device hot-swap mid-playback** — switching the system output (e.g.
+  headphones → speakers) while a track plays does NOT panic the engine or the GUI; audio
+  re-routes to the new device and keeps playing. Verified live on Hyprland/Wayland +
+  PipeWire, 2026. (Engine/rodio layer handles device changes gracefully — no GUI-side work
+  needed.)
+
 ## 1. Audio bridge + transport (Phase 3.2)
 
 | # | Step | Expected | ☐ |
