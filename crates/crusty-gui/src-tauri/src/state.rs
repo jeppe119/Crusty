@@ -135,6 +135,12 @@ impl AppState {
         let mut guard = self.playback.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut guard)
     }
+
+    /// Abort all in-flight downloads. Used on the shutdown path before saving
+    /// state so no orphaned `yt-dlp` subprocess lingers.
+    pub fn abort_downloads(&self) {
+        self.with_playback(|pb| pb.abort_downloads());
+    }
 }
 
 /// Resolve the yt-dlp cookie configuration from the currently selected browser

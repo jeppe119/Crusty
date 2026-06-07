@@ -73,14 +73,44 @@ pub fn run() {
             spawn_engine_bridges(app.handle());
             spawn_download_poller(app.handle());
 
-            // Restore the previous session's track/volume (best-effort).
-            app.state::<AppState>()
-                .with_playback(|pb| pb.try_resume_playback());
+            // Clean up stale temp files from previous runs (best-effort).
+            crusty_core::DownloadManager::cleanup_old_downloads();
+
+            // Restore the previous session: queue first (sets current track),
+            // then resume playback position/volume (reads the saved track), so
+            // ordering mirrors the TUI. Both best-effort under one lock pass.
+            app.state::<AppState>().with_playback(|pb| {
+                let restored = pb.load_queue_from_disk();
+                if restored > 0 {
+                    pb.emit_info(format!("Restored {restored} tracks from last session"));
+                }
+                pb.try_resume_playback();
+            });
 
             Ok(())
         })
+        .on_window_event(handle_window_event)
         .run(tauri::generate_context!())
         .expect("error while running the Crusty GUI");
+}
+
+/// Persist the session when the main window is closing.
+///
+/// On `CloseRequested` we abort in-flight downloads (so no orphaned `yt-dlp`
+/// lingers) and save queue + history + playback state. Saving is synchronous and
+/// runs under the controller lock, but completes in milliseconds (small JSON
+/// writes), which is acceptable on the close path. Errors are logged, not fatal —
+/// a failed save must never block the window from closing.
+fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if !matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+        return;
+    }
+    let state = window.state::<AppState>();
+    state.abort_downloads();
+    let errors = state.with_playback(|pb| pb.save_state());
+    for e in errors {
+        eprintln!("[crusty] failed to save on close: {e}");
+    }
 }
 
 /// Spawn the snapshot-emit and event-emit tasks that forward engine output to

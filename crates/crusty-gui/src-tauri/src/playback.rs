@@ -17,11 +17,11 @@
 
 use std::collections::HashMap;
 
-use crusty_core::config::{is_allowed_youtube_url, LOOKAHEAD_DOWNLOAD_COUNT};
+use crusty_core::config::{is_allowed_youtube_url, LOOKAHEAD_DOWNLOAD_COUNT, STARTUP_DOWNLOAD_COUNT};
 use crusty_core::persistence::MAX_HISTORY_SIZE;
 use crusty_core::{
-    DownloadManager, DownloadResult, EngineController, PersistenceService, PlayerSnapshot,
-    PlayerState, Queue, Track,
+    DownloadManager, DownloadResult, EngineController, PersistedQueue, PersistenceService,
+    PlaybackState, PlayerSnapshot, PlayerState, Queue, Track,
 };
 
 /// Cookie configuration passed to yt-dlp: `(use_cookies_from_browser, arg)`.
@@ -52,6 +52,8 @@ pub trait Downloads {
     fn ensure_next_tracks_ready(&self, next: &[&Track], cookie: CookieConfig);
     fn get_cache_snapshot(&self) -> HashMap<String, String>;
     fn poll_completion(&mut self) -> Option<DownloadResult>;
+    /// Abort all in-flight downloads (shutdown path).
+    fn abort_all(&self);
 }
 
 /// A background-origin status message (download finished/failed, resume,
@@ -120,6 +122,9 @@ impl Downloads for DownloadManager {
     }
     fn poll_completion(&mut self) -> Option<DownloadResult> {
         DownloadManager::poll_completion(self)
+    }
+    fn abort_all(&self) {
+        DownloadManager::abort_all(self);
     }
 }
 
@@ -444,6 +449,102 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
         )));
         self.persistence.clear_playback_state();
     }
+
+    /// Emit an informational status message (e.g. "Restored N tracks").
+    pub fn emit_info(&self, message: String) {
+        self.status.emit(PlaybackStatus::Info(message));
+    }
+
+    /// Abort all in-flight downloads (called on shutdown before saving state).
+    pub fn abort_downloads(&self) {
+        self.downloads.abort_all();
+    }
+
+    /// Persist the full session to disk: playback state (resume position +
+    /// volume), history, and the queue. Mirror of the TUI's quit handler. Called
+    /// from the window-close hook. Each write is best-effort; a failure of one
+    /// must not skip the others, so errors are returned as a collected list for
+    /// the caller to log (outside any lock concern — this is synchronous).
+    ///
+    /// The live player snapshot supplies the current position/volume.
+    pub fn save_state(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        let snapshot = self.player.snapshot();
+
+        // Playback state: the current track's resume point if one is playing,
+        // otherwise an empty descriptor that still carries the volume.
+        let state = match self.queue.get_current() {
+            Some(current) => PlaybackState {
+                video_id: current.video_id.clone(),
+                position_secs: snapshot.position_secs,
+                title: current.title.clone(),
+                duration: current.duration as f64,
+                volume: snapshot.volume,
+            },
+            None => PlaybackState {
+                video_id: String::new(),
+                position_secs: 0.0,
+                title: String::new(),
+                duration: 0.0,
+                volume: snapshot.volume,
+            },
+        };
+        if let Err(e) = self.persistence.save_playback_state(&state) {
+            errors.push(format!("save playback state: {e}"));
+        }
+
+        if let Err(e) = self.persistence.save_history(self.queue.get_history()) {
+            errors.push(format!("save history: {e}"));
+        }
+
+        let queue_state = PersistedQueue {
+            tracks: self.queue.get_queue_list(),
+            current_track: self.queue.get_current().cloned(),
+        };
+        if let Err(e) = self.persistence.save_queue(&queue_state) {
+            errors.push(format!("save queue: {e}"));
+        }
+
+        errors
+    }
+
+    /// Load and restore the queue saved by a previous session, then prefetch a
+    /// small batch (current + the next [`STARTUP_DOWNLOAD_COUNT`]) so the first
+    /// play is responsive. URLs are validated before restore (defence against a
+    /// tampered/old on-disk file). Mirror of the TUI's `load_queue_async`.
+    ///
+    /// Returns the number of tracks restored.
+    pub fn load_queue_from_disk(&mut self) -> usize {
+        let Ok(saved) = self.persistence.load_queue() else {
+            return 0;
+        };
+
+        let valid_tracks: Vec<Track> = saved
+            .tracks
+            .into_iter()
+            .filter(|t| is_allowed_youtube_url(&t.url))
+            .collect();
+        let valid_current = saved
+            .current_track
+            .filter(|t| is_allowed_youtube_url(&t.url));
+        let count = valid_tracks.len();
+        self.queue.restore_queue(valid_tracks, valid_current);
+
+        self.prefetch_startup_batch();
+        count
+    }
+
+    /// Spawn downloads for the current track (if any) plus the head of the queue
+    /// up to [`STARTUP_DOWNLOAD_COUNT`], so playback after a restore is snappy.
+    fn prefetch_startup_batch(&self) {
+        if let Some(current) = self.queue.get_current() {
+            self.downloads
+                .spawn_download(current, self.cookie_config.clone());
+        }
+        let next = self.queue.get_queue_slice(0, STARTUP_DOWNLOAD_COUNT);
+        self.downloads
+            .ensure_next_tracks_ready(&next, self.cookie_config.clone());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -490,6 +591,15 @@ mod tests {
             s.snapshot.borrow_mut().state = state;
             s
         }
+        /// Set the position + volume reported by `snapshot()` (for save_state tests).
+        fn with_position_volume(self, position_secs: f64, volume: u32) -> Self {
+            {
+                let mut s = self.snapshot.borrow_mut();
+                s.position_secs = position_secs;
+                s.volume = volume;
+            }
+            self
+        }
         fn calls(&self) -> Vec<PlayerCall> {
             self.calls.borrow().clone()
         }
@@ -533,6 +643,7 @@ mod tests {
         Spawn(String),
         Remove(String),
         EnsureNext(Vec<String>),
+        AbortAll,
     }
 
     struct FakeDownloads {
@@ -603,6 +714,9 @@ mod tests {
         }
         fn poll_completion(&mut self) -> Option<DownloadResult> {
             self.poll_queue.borrow_mut().pop_front()
+        }
+        fn abort_all(&self) {
+            self.calls.borrow_mut().push(DownloadCall::AbortAll);
         }
     }
 
@@ -1367,6 +1481,131 @@ mod tests {
         let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
         c.try_resume_playback();
         assert!(c.player.calls().is_empty());
+    }
+
+    // === save_state ========================================================
+
+    #[test]
+    fn save_state_with_current_persists_resume_point() {
+        let tmp = TempDir::new().unwrap();
+        let player = SpyPlayer::new().with_position_volume(42.0, 73);
+        let (mut c, _) = make(player, FakeDownloads::new(), &tmp);
+        c.enqueue(yt_track("cur"));
+        let _ = c.queue.start_or_next(); // "cur" becomes current
+
+        let errs = c.save_state();
+
+        assert!(errs.is_empty(), "errors: {errs:?}");
+        let saved = c.persistence.load_playback_state().unwrap();
+        assert_eq!(saved.video_id, "cur");
+        assert_eq!(saved.position_secs, 42.0);
+        assert_eq!(saved.volume, 73);
+    }
+
+    #[test]
+    fn save_state_no_current_still_persists_volume() {
+        let tmp = TempDir::new().unwrap();
+        let player = SpyPlayer::new().with_position_volume(0.0, 55);
+        let (c, _) = make(player, FakeDownloads::new(), &tmp);
+
+        c.save_state();
+
+        let saved = c.persistence.load_playback_state().unwrap();
+        assert!(saved.video_id.is_empty());
+        assert_eq!(saved.volume, 55);
+    }
+
+    #[test]
+    fn save_state_persists_queue_and_history() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.queue.add_to_history(yt_track("old"));
+        c.enqueue(yt_track("q1"));
+        c.enqueue(yt_track("q2"));
+
+        c.save_state();
+
+        let pq = c.persistence.load_queue().unwrap();
+        assert_eq!(pq.tracks.len(), 2);
+        assert_eq!(pq.tracks[0].video_id, "q1");
+        let hist = c.persistence.load_history().unwrap();
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].video_id, "old");
+    }
+
+    #[test]
+    fn abort_downloads_calls_through() {
+        let tmp = TempDir::new().unwrap();
+        let (c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.abort_downloads();
+        assert!(c.downloads.calls().contains(&DownloadCall::AbortAll));
+    }
+
+    // === load_queue_from_disk ==============================================
+
+    #[test]
+    fn load_queue_restores_saved_tracks() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        // Seed disk with a saved queue via a separate controller's save.
+        c.enqueue(yt_track("a"));
+        c.enqueue(yt_track("b"));
+        c.save_state();
+
+        let (mut c2, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        let n = c2.load_queue_from_disk();
+
+        assert_eq!(n, 2);
+        assert_eq!(c2.queue_list().len(), 2);
+        assert_eq!(c2.queue_list()[0].video_id, "a");
+    }
+
+    #[test]
+    fn load_queue_filters_disallowed_urls() {
+        let tmp = TempDir::new().unwrap();
+        let (c0, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        // Persist a queue containing one good and one disallowed URL directly.
+        let pq = PersistedQueue {
+            tracks: vec![
+                yt_track("good"),
+                track("evil", "https://evil.example.com/x"),
+            ],
+            current_track: None,
+        };
+        c0.persistence.save_queue(&pq).unwrap();
+
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        let n = c.load_queue_from_disk();
+
+        assert_eq!(n, 1);
+        assert_eq!(c.queue_list().len(), 1);
+        assert_eq!(c.queue_list()[0].video_id, "good");
+    }
+
+    #[test]
+    fn load_queue_no_saved_file_is_zero() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        assert_eq!(c.load_queue_from_disk(), 0);
+    }
+
+    #[test]
+    fn load_queue_prefetches_startup_batch() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c0, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c0.enqueue(yt_track("a"));
+        c0.enqueue(yt_track("b"));
+        c0.save_state();
+
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.load_queue_from_disk();
+
+        // No current track after a plain restore -> prefetch goes through
+        // ensure_next_tracks_ready with the head of the queue.
+        let ensured = c.downloads.calls().into_iter().any(|call| {
+            matches!(call, DownloadCall::EnsureNext(ids) if ids.contains(&"a".to_string()))
+        });
+        assert!(ensured, "expected startup prefetch of queue head");
     }
 
     // === on_track_ended ====================================================
