@@ -1,12 +1,22 @@
 <script lang="ts">
   import { Play, QueueList, Trash } from 'svelte-heros-v2';
   import { queue } from '$lib/stores/queue.svelte';
+  import { player } from '$lib/stores/player.svelte';
   import { formatDuration } from '$lib/format';
 
   // Keep the queue view in sync when this panel mounts.
   $effect(() => {
     void queue.refresh();
   });
+
+  // Is the engine actually on the queue's current track? After a startup
+  // restore the queue can have a "current" track the engine hasn't started yet
+  // (e.g. its cached file was gone) — so the badge must reflect real playback
+  // state, not just "this is the current track", to avoid a misleading
+  // "Now playing" while the bar says "Nothing playing".
+  const currentLabel = $derived(
+    player.isPlaying ? 'Now playing' : player.isPaused ? 'Paused' : 'Up next',
+  );
 </script>
 
 <section class="flex h-full flex-col gap-3">
@@ -17,7 +27,7 @@
         <p class="truncate font-semibold">{queue.current.title}</p>
         <p class="text-base-content/60 truncate text-xs">{queue.current.uploader}</p>
       </div>
-      <span class="badge badge-primary badge-sm">Now playing</span>
+      <span class="badge badge-primary badge-sm">{currentLabel}</span>
     </div>
   {/if}
 
