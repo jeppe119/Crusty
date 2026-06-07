@@ -232,3 +232,18 @@ resume-vs-queue independence comment). Remaining:
   blocking channel round-trip to the engine thread. Engine is alive at CloseRequested
   so it's bounded, but it is a (brief) blocking call held under the guard.
   `crates/crusty-gui/src-tauri/src/playback.rs` (`save_state`).
+
+## From the Phase 3.3c-2 reviews (queue remove/clear/dedup)
+
+Both reviewers APPROVE (no CRITICAL/HIGH). MEDIUMs fixed in-phase (zero-clone
+enqueue_many via fold; stale-notice cleared in store #run; per-track delete aria-label).
+Remaining LOWs:
+
+- **[LOW] `enqueue_many` is O(n²)** — `contains_video_id` (O(n) scan) per item. Fine for
+  typical playlists; a transient `HashSet<&str>` of seen ids would make it O(n) if huge
+  playlists matter. `crates/crusty-gui/src-tauri/src/commands/queue.rs`.
+- **[LOW] Queue mount `$effect` re-fires `get_queue` on every tab show** — harmless for a
+  desktop app; only matters under rapid tab toggling.
+  `crates/crusty-gui/src/lib/components/Queue.svelte`.
+- **[LOW] enqueue dedup tests don't assert exact invoke arg shape** (unlike removeAt test).
+  TS catches mistyping; consistency nicety. `crates/crusty-gui/src/lib/stores/stores.svelte.test.ts`.

@@ -47,10 +47,10 @@ pub fn enqueue(state: tauri::State<'_, AppState>, video: VideoInfo) -> bool {
 #[tauri::command]
 pub fn enqueue_many(state: tauri::State<'_, AppState>, videos: Vec<VideoInfo>) -> usize {
     state.with_playback(|pb| {
+        // Consume each VideoInfo by value (no clone) and count the additions.
         videos
             .into_iter()
-            .filter(|v| pb.enqueue(video_to_track(v.clone())))
-            .count()
+            .fold(0usize, |n, v| n + usize::from(pb.enqueue(video_to_track(v))))
     })
 }
 

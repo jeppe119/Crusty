@@ -115,9 +115,11 @@ class QueueStore {
     await this.refresh();
   }
 
-  /** Run a fallible command, recording a user-facing error on failure. */
+  /** Run a fallible command, recording a user-facing error on failure. Clears
+   * any stale notice so it can't outlive its originating action. */
   async #run(fn: () => Promise<unknown>): Promise<void> {
     this.error = null;
+    this.notice = null;
     try {
       await fn();
     } catch (err) {

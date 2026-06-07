@@ -50,7 +50,7 @@
           </button>
           <button
             class="btn btn-sm btn-circle btn-ghost mr-1"
-            aria-label="Remove from queue"
+            aria-label={`Remove ${t.title} from queue`}
             onclick={() => queue.removeAt(i)}
           >
             <Trash class="size-4" />
