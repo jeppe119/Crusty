@@ -556,9 +556,11 @@ seek_relative,...}`, `serve_mpris`, `fetch_my_mix`, `is_allowed_youtube_url`, `M
   commands + per-row delete button + Clear button in `Queue.svelte`. Bundled M-dedup
   (enqueue skips duplicates via new `Queue::contains_video_id`; new `Queue::clear`). Both
   reviewers APPROVE; core additive (TUI untouched). Also covers M-dedup.
-- **P3 — Keyboard controls.** GUI has ~none. Need a global `keydown` handler in `+page.svelte`
-  mapping Space/n/p/←→ (seek)/↑↓ (volume, +Shift=×5)/j-k (list nav)/Enter/`/`/Esc/`?` to store
-  actions. (Full TUI keymap captured in the audit — Section A.)
+- ~~**P3 — Keyboard controls.**~~ ✅ DONE (3.3c-3). `lib/keyboard.ts` pure `handleKey` dispatch +
+  `svelte:window` wiring: Space (smart play/pause), n/p, ←→ seek ±10s, ↑↓ volume ±1%
+  (Shift ±5%), `/` focus search, `?`/Esc help overlay (native `<dialog>`, focus trap +
+  return). Interactive-target + modifier guards (HIGH a11y fix from review). 16 unit
+  tests. (List-nav j/k + Enter deferred — clicking covers it; revisit if needed.)
 - **P4 — History view.** Loaded into the queue object but never surfaced. New `get_history`
   command + History tab/panel; `clear_history`/`remove_history_at` already public.
 - **P5 — Load playlist from URL.** `get_playlist_as_tracks` already exists → just a URL input
