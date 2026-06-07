@@ -112,8 +112,8 @@ Automated coverage (already green, not repeated here): `cargo test --workspace`
 | # | Step | Expected | ☐ |
 |---|------|----------|---|
 | 9.1 | Queue several tracks, start playback, set a distinctive volume | — | ☐ |
-| 9.2 | Close the window; reopen | Queue restored; last track resumes at ~saved position; volume restored | ☐ |
-| 9.3 | After close, check for orphaned processes (`pgrep yt-dlp`) | None lingering | ☐ |
+| 9.2 | **Quit** the app (tray → Quit, or `playerctl -p crusty quit`) and relaunch — NOTE: after 3.4 the ✕ button only *hides*; persistence happens on real exit | Queue restored; last track resumes at ~saved position; volume restored | ☐ |
+| 9.3 | After Quit, check for orphaned processes (`pgrep yt-dlp`) | None lingering | ☐ |
 | 9.4 | Restore where a cached file was deleted between sessions | Badge shows "Up next" (not a false "Now playing"); Space plays it | ☐ |
 | 9.5 | History survives a close/reopen | History tab still populated | ☐ |
 
