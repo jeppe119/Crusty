@@ -25,6 +25,14 @@ Automated coverage (already green, not repeated here): `cargo test --workspace`
   PipeWire, 2026. (Engine/rodio layer handles device changes gracefully — no GUI-side work
   needed.)
 
+## Known-benign console noise (not bugs)
+
+- **`VM … received NeedDebuggerBreak trap`** printed on quit — a WebKit/webkit2gtk
+  webview teardown message under the dev build; harmless, not a crash or Crusty bug.
+- **`libayatana-appindicator is deprecated …`** at tray init — cosmetic (see TECH_DEBT;
+  `-glib` successor available on AUR).
+- **`module.register() is deprecated`** (Node/Vite) during `bun run dev` — upstream tooling.
+
 ## 1. Audio bridge + transport (Phase 3.2)
 
 | # | Step | Expected | ☐ |
