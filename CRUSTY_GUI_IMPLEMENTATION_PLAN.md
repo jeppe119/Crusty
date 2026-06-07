@@ -518,6 +518,12 @@ Two follow-ups for next session:
   symptoms TBD — re-run and observe: queue reorder/refresh timing? library expand/add
   behavior? badge state? duplicate/ordering?). Start here next session: reproduce, narrow,
   fix. Most of the app is "decent".
+- **[MED-UX] Esc should return to the previous state/tab** — currently `Esc` only closes
+  the help overlay (`keyboard.ts handleKey`); it does NOT "go back" otherwise. Expected
+  (mirrors TUI `Esc → previous_view`): with help closed, `Esc` should return to the last
+  tab (track a `previousTab` in `+page.svelte`), and/or blur the search box / clear focus.
+  Decide the exact GUI semantics (tabs aren't modal like the TUI's views) then wire it into
+  `KeyContext`. Keyboard otherwise solid (seek/volume/search/`/`/`?` all work).
 - **[LOW] `libayatana-appindicator` deprecation warning** at tray init — `libayatana-
   appindicator-glib` (AUR 2.0.1-2) is the GTK-free successor. System-dep concern, not
   Crusty code; logged in TECH_DEBT for the 3.6 packaging pass.
