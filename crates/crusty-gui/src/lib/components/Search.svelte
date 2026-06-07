@@ -1,7 +1,12 @@
 <script lang="ts">
-  import { MagnifyingGlass, Plus, PlusCircle } from 'svelte-heros-v2';
+  import { MagnifyingGlass, Plus, PlusCircle, Play } from 'svelte-heros-v2';
   import { queue } from '$lib/stores/queue.svelte';
   import { formatDuration } from '$lib/format';
+
+  // Sync the music-only toggle from the backend on mount.
+  $effect(() => {
+    void queue.refreshMusicOnly();
+  });
 
   function onSubmit(e: SubmitEvent): void {
     e.preventDefault();
@@ -29,6 +34,16 @@
     </button>
   </form>
 
+  <label class="label cursor-pointer justify-start gap-2 self-start py-0">
+    <input
+      type="checkbox"
+      class="toggle toggle-sm toggle-primary"
+      checked={queue.musicOnly}
+      onchange={(e) => queue.setMusicOnly(e.currentTarget.checked)}
+    />
+    <span class="label-text text-sm">Music only (skip long videos)</span>
+  </label>
+
   {#if queue.error}
     <div class="alert alert-error text-sm">{queue.error}</div>
   {/if}
@@ -53,7 +68,14 @@
             </div>
             <button
               class="btn btn-sm btn-circle btn-ghost"
-              aria-label="Add to queue"
+              aria-label={`Play ${r.title} now`}
+              onclick={() => queue.playNow(r)}
+            >
+              <Play class="size-4" />
+            </button>
+            <button
+              class="btn btn-sm btn-circle btn-ghost"
+              aria-label={`Add ${r.title} to queue`}
               onclick={() => queue.enqueue(r)}
             >
               <Plus class="size-4" />

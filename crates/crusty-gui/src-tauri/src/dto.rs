@@ -6,7 +6,26 @@
 //! DTOs + their `From` conversions are pure and fully unit-tested.
 
 use crusty_core::{AudioEvent, PlayerSnapshot, PlayerState};
+use crusty_yt::MixPlaylist;
 use serde::Serialize;
+
+/// Frontend view of a [`MixPlaylist`] (which is not itself `Serialize`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MixPlaylistDto {
+    pub title: String,
+    pub track_count: usize,
+    pub url: String,
+}
+
+impl From<&MixPlaylist> for MixPlaylistDto {
+    fn from(m: &MixPlaylist) -> Self {
+        Self {
+            title: m.title.clone(),
+            track_count: m.track_count,
+            url: m.url.clone(),
+        }
+    }
+}
 
 /// Wire form of [`PlayerState`] — a stable lowercase string the frontend matches on.
 #[must_use]

@@ -11,6 +11,8 @@ class QueueStore {
   searching = $state(false);
   /** True once a search has completed at least once (drives the empty state). */
   searched = $state(false);
+  /** Music-only mode: skip tracks longer than the duration threshold. */
+  musicOnly = $state(false);
 
   // -- queue --
   tracks = $state<Track[]>([]);
@@ -58,6 +60,27 @@ class QueueStore {
     });
     if (!added) this.notice = 'Already in queue';
     await this.refresh();
+  }
+
+  /** Play a search result immediately, clearing the upcoming queue. */
+  async playNow(video: VideoInfo): Promise<void> {
+    await this.#run(() => invokeCommand<void>('play_now', { video }));
+    await this.refresh();
+  }
+
+  /** Load the current music-only mode from the backend. */
+  async refreshMusicOnly(): Promise<void> {
+    try {
+      this.musicOnly = await invokeCommand<boolean>('get_music_only');
+    } catch (err) {
+      if (!(err instanceof NotInTauriError)) this.error = errorMessage(err);
+    }
+  }
+
+  /** Toggle music-only mode (skip tracks over the duration threshold). */
+  async setMusicOnly(on: boolean): Promise<void> {
+    this.musicOnly = on;
+    await this.#run(() => invokeCommand<void>('set_music_only', { on }));
   }
 
   /** Add every current search result to the queue, skipping duplicates. */

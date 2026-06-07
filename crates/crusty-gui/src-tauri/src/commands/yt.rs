@@ -11,10 +11,11 @@
 //! from the [`PlaybackController`](crate::playback::PlaybackController) (set via
 //! the auth commands) so there is a single source of truth.
 
+use crate::dto::MixPlaylistDto;
 use crate::state::AppState;
 use crusty_core::Track;
 use crusty_yt::{
-    feed, fetch_playlist_tracks, FeedSection, FeedTrack, VideoInfo, YouTubeExtractor,
+    feed, fetch_my_mix, fetch_playlist_tracks, FeedSection, FeedTrack, VideoInfo, YouTubeExtractor,
 };
 
 /// Maximum number of search results to request from yt-dlp.
@@ -61,6 +62,15 @@ pub async fn get_playlist_as_tracks(
 ) -> Result<Vec<Track>, String> {
     let cookies = state.with_playback(|pb| pb.cookie_config());
     run_blocking(move || fetch_playlist_tracks(&url, cookies)).await
+}
+
+/// Fetch the user's personal "My Mix" playlists (YouTube Music auto-mixes).
+/// Requires a selected account.
+#[tauri::command]
+pub async fn get_my_mix(state: tauri::State<'_, AppState>) -> Result<Vec<MixPlaylistDto>, String> {
+    let cookies = state.with_playback(|pb| pb.cookie_config());
+    let mixes = run_blocking(move || fetch_my_mix(cookies)).await?;
+    Ok(mixes.iter().map(MixPlaylistDto::from).collect())
 }
 
 /// Fetch a playlist URL and add its tracks to the queue (skipping duplicates).

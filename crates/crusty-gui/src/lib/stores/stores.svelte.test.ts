@@ -27,6 +27,7 @@ beforeEach(() => {
   queue.tracks = [];
   queue.current = null;
   queue.history = [];
+  queue.musicOnly = false;
   queue.error = null;
   queue.notice = null;
   feed.sections = [];
@@ -114,6 +115,34 @@ describe('queue.loadPlaylistUrl', () => {
       url: 'https://music.youtube.com/playlist?list=PL1',
     });
     expect(queue.notice).toBe('Added 5 tracks from playlist');
+  });
+});
+
+describe('queue music-only + play now', () => {
+  const video = {
+    id: 'a', title: 'A', duration: 1, uploader: 'u', thumbnail: null,
+    url: 'https://www.youtube.com/watch?v=a',
+  };
+
+  it('setMusicOnly optimistically updates + invokes set_music_only', async () => {
+    invokeCommand.mockResolvedValueOnce(undefined);
+    await queue.setMusicOnly(true);
+    expect(queue.musicOnly).toBe(true);
+    expect(invokeCommand).toHaveBeenCalledWith('set_music_only', { on: true });
+  });
+
+  it('refreshMusicOnly reads get_music_only', async () => {
+    invokeCommand.mockResolvedValueOnce(true);
+    await queue.refreshMusicOnly();
+    expect(invokeCommand).toHaveBeenCalledWith('get_music_only');
+    expect(queue.musicOnly).toBe(true);
+  });
+
+  it('playNow invokes play_now with the video then refreshes', async () => {
+    invokeCommand.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ tracks: [], current: null });
+    await queue.playNow(video);
+    expect(invokeCommand).toHaveBeenCalledWith('play_now', { video });
+    expect(invokeCommand).toHaveBeenCalledWith('get_queue');
   });
 });
 

@@ -89,6 +89,26 @@ pub async fn play_from_history(
     Ok(state.with_playback(|pb| pb.play_from_history(index)))
 }
 
+/// Whether music-only mode (skip tracks > the duration threshold) is on.
+#[tauri::command]
+pub fn get_music_only(state: tauri::State<'_, AppState>) -> bool {
+    state.with_playback(|pb| pb.music_only())
+}
+
+/// Toggle music-only mode. Affects subsequent enqueues only.
+#[tauri::command]
+pub fn set_music_only(state: tauri::State<'_, AppState>, on: bool) {
+    state.with_playback(|pb| pb.set_music_only(on));
+}
+
+/// Play a search result immediately, clearing the upcoming queue ("play now").
+#[tauri::command]
+pub async fn play_now(state: tauri::State<'_, AppState>, video: VideoInfo) -> Result<(), String> {
+    let track = video_to_track(video);
+    state.with_playback(|pb| pb.play_now(track));
+    Ok(())
+}
+
 /// Return the current queue + current track for rendering.
 #[tauri::command]
 pub fn get_queue(state: tauri::State<'_, AppState>) -> QueueDto {

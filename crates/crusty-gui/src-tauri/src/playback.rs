@@ -17,7 +17,10 @@
 
 use std::collections::HashMap;
 
-use crusty_core::config::{is_allowed_youtube_url, LOOKAHEAD_DOWNLOAD_COUNT, STARTUP_DOWNLOAD_COUNT};
+use crusty_core::config::{
+    is_allowed_youtube_url, LOOKAHEAD_DOWNLOAD_COUNT, MAX_TRACK_DURATION_SECS,
+    STARTUP_DOWNLOAD_COUNT,
+};
 use crusty_core::persistence::MAX_HISTORY_SIZE;
 use crusty_core::{
     DownloadManager, DownloadResult, EngineController, PersistedQueue, PersistenceService,
@@ -145,6 +148,9 @@ pub struct PlaybackController<P: Player, D: Downloads, S: StatusSink> {
     /// Set when the download cache changed and needs persisting; the caller
     /// drains it (via [`take_dirty_cache_snapshot`]) and writes OUTSIDE the lock.
     cache_dirty: bool,
+    /// When true, enqueues skip tracks longer than [`MAX_TRACK_DURATION_SECS`]
+    /// (filters out podcasts/long mixes). Mirrors the TUI's music-only mode.
+    music_only: bool,
 }
 
 impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
@@ -167,6 +173,7 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
             pending_play_track: None,
             currently_downloading: None,
             cache_dirty: false,
+            music_only: false,
         }
     }
 
@@ -224,11 +231,25 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
         true
     }
 
-    /// Add a track to the end of the queue, skipping it if a track with the
-    /// same `video_id` is already queued or currently playing (dedup, matching
-    /// the TUI). Returns `true` if the track was added, `false` if skipped.
+    /// Whether music-only mode is on (skips tracks > [`MAX_TRACK_DURATION_SECS`]).
+    #[must_use]
+    pub fn music_only(&self) -> bool {
+        self.music_only
+    }
+
+    /// Toggle music-only mode. Affects subsequent enqueues only.
+    pub fn set_music_only(&mut self, on: bool) {
+        self.music_only = on;
+    }
+
+    /// Add a track to the end of the queue. Returns `true` if added, `false` if
+    /// skipped — either a duplicate (same `video_id` already queued/playing) or,
+    /// when music-only mode is on, longer than [`MAX_TRACK_DURATION_SECS`].
     pub fn enqueue(&mut self, track: Track) -> bool {
         if self.queue.contains_video_id(&track.video_id) {
+            return false;
+        }
+        if self.music_only && track.duration > MAX_TRACK_DURATION_SECS {
             return false;
         }
         self.queue.add(track);
@@ -391,6 +412,15 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
             .restore_queue(self.queue.get_queue_list(), Some(track.clone()));
         self.play_track_from_cache_or_download(&track);
         Ok(())
+    }
+
+    /// Play `track` immediately, making it the current track and clearing the
+    /// upcoming queue (the feed "play now" action — play one thing without
+    /// polluting the queue). History is left untouched.
+    pub fn play_now(&mut self, track: Track) {
+        self.clear_pending();
+        self.queue.restore_queue(Vec::new(), Some(track.clone()));
+        self.play_track_from_cache_or_download(&track);
     }
 
     /// Handle a finished download (decision half of the poll loop). Plays the
@@ -1291,6 +1321,53 @@ mod tests {
         c.enqueue(yt_track("a"));
         let _ = c.queue.start_or_next(); // "a" becomes current, queue empty
         assert!(!c.enqueue(yt_track("a")));
+        assert!(c.queue_list().is_empty());
+    }
+
+    /// A YouTube track with an explicit duration (seconds).
+    fn yt_track_dur(id: &str, duration: u64) -> Track {
+        let mut t = yt_track(id);
+        t.duration = duration;
+        t
+    }
+
+    #[test]
+    fn music_only_skips_long_tracks() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.set_music_only(true);
+        assert!(c.music_only());
+
+        // Over the threshold -> skipped; at/under -> added.
+        assert!(!c.enqueue(yt_track_dur("long", MAX_TRACK_DURATION_SECS + 1)));
+        assert!(c.enqueue(yt_track_dur("ok", MAX_TRACK_DURATION_SECS)));
+        assert_eq!(c.queue_list().len(), 1);
+        assert_eq!(c.queue_list()[0].video_id, "ok");
+    }
+
+    #[test]
+    fn music_only_off_allows_long_tracks() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        assert!(!c.music_only()); // default off
+        assert!(c.enqueue(yt_track_dur("long", MAX_TRACK_DURATION_SECS + 9999)));
+        assert_eq!(c.queue_list().len(), 1);
+    }
+
+    #[test]
+    fn play_now_clears_queue_sets_current_and_plays() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("now.opus");
+        fs::write(&file, b"x").unwrap();
+        let dl = FakeDownloads::new().with_cached("now", file.to_str().unwrap());
+        let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("q1"));
+        c.enqueue(yt_track("q2"));
+
+        c.play_now(yt_track("now"));
+
+        assert_eq!(c.player.plays().len(), 1);
+        assert_eq!(c.current_track().unwrap().video_id, "now");
         assert!(c.queue_list().is_empty());
     }
 
