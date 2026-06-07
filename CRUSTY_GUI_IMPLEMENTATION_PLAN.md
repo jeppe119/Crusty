@@ -546,7 +546,8 @@ seek_relative,...}`, `serve_mpris`, `fetch_my_mix`, `is_allowed_youtube_url`, `M
 `STARTUP_DOWNLOAD_COUNT`, `FEED_CACHE_TTL_SECS`.
 
 ### HIGH — data loss / broken core workflow
-- ~~**P1 — Lifecycle persistence (THE BIG ONE).**~~ ✅ DONE (3.3c-1). Orchestrator `save_state()`
+- ~~**P1 — Lifecycle persistence (THE BIG ONE).**~~ ✅ DONE (3.3c-1) + LIVE-VALIDATED (queue +
+  position + volume restore on reopen; no orphaned yt-dlp). Orchestrator `save_state()`
   (PlaybackState from live snapshot + history + queue, best-effort error collection) +
   `load_queue_from_disk()` (URL-validated restore + startup prefetch) + `abort_downloads()`.
   Wired: `setup()` does cleanup_old_downloads → load_queue → resume; `CloseRequested` hook does

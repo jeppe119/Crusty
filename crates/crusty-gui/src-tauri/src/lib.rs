@@ -47,6 +47,8 @@ pub fn run() {
             commands::audio::get_snapshot,
             commands::queue::enqueue,
             commands::queue::enqueue_many,
+            commands::queue::remove_from_queue,
+            commands::queue::clear_queue,
             commands::queue::get_queue,
             commands::queue::play_or_pause,
             commands::queue::play_next,

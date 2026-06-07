@@ -27,6 +27,7 @@ beforeEach(() => {
   queue.tracks = [];
   queue.current = null;
   queue.error = null;
+  queue.notice = null;
   feed.sections = [];
   feed.expandedUrl = null;
   feed.expandedTracks = [];
@@ -47,6 +48,39 @@ describe('queue.search empty-query guard', () => {
     await queue.search();
     expect(invokeCommand).toHaveBeenCalledWith('search', { query: 'lofi beats' });
     expect(queue.searched).toBe(true);
+  });
+});
+
+describe('queue.enqueue dedup notice', () => {
+  const video = {
+    id: 'a',
+    title: 'A',
+    duration: 1,
+    uploader: 'u',
+    thumbnail: null,
+    url: 'https://www.youtube.com/watch?v=a',
+  };
+
+  it('sets a notice when the backend reports a duplicate (false)', async () => {
+    // first call: enqueue -> false (duplicate); second: get_queue refresh
+    invokeCommand.mockResolvedValueOnce(false).mockResolvedValueOnce({ tracks: [], current: null });
+    await queue.enqueue(video);
+    expect(queue.notice).toBe('Already in queue');
+  });
+
+  it('leaves notice null when the track is added (true)', async () => {
+    invokeCommand.mockResolvedValueOnce(true).mockResolvedValueOnce({ tracks: [], current: null });
+    await queue.enqueue(video);
+    expect(queue.notice).toBeNull();
+  });
+});
+
+describe('queue.removeAt', () => {
+  it('invokes remove_from_queue with the index then refreshes', async () => {
+    invokeCommand.mockResolvedValueOnce(true).mockResolvedValueOnce({ tracks: [], current: null });
+    await queue.removeAt(2);
+    expect(invokeCommand).toHaveBeenCalledWith('remove_from_queue', { index: 2 });
+    expect(invokeCommand).toHaveBeenCalledWith('get_queue');
   });
 });
 

@@ -191,9 +191,27 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
         self.queue.get_current().cloned()
     }
 
-    /// Add a track to the end of the queue.
-    pub fn enqueue(&mut self, track: Track) {
+    /// Add a track to the end of the queue, skipping it if a track with the
+    /// same `video_id` is already queued or currently playing (dedup, matching
+    /// the TUI). Returns `true` if the track was added, `false` if skipped.
+    pub fn enqueue(&mut self, track: Track) -> bool {
+        if self.queue.contains_video_id(&track.video_id) {
+            return false;
+        }
         self.queue.add(track);
+        true
+    }
+
+    /// Remove the queued track at `index` (0-based, upcoming tracks only — does
+    /// not affect the current track or history). Returns `true` if a track was
+    /// removed, `false` if the index was out of bounds.
+    pub fn remove_from_queue(&mut self, index: usize) -> bool {
+        self.queue.remove_at(index).is_some()
+    }
+
+    /// Remove every upcoming track (leaves the current track + history).
+    pub fn clear_queue(&mut self) {
+        self.queue.clear();
     }
 
     /// Drain the dirty-cache flag, returning a snapshot to persist if the cache
@@ -1204,6 +1222,67 @@ mod tests {
         c.toggle_pause_or_start().unwrap();
         assert!(c.player.plays().is_empty());
         assert!(c.player.calls().contains(&PlayerCall::TogglePause));
+    }
+
+    // === enqueue dedup / remove / clear ====================================
+
+    #[test]
+    fn enqueue_adds_new_track_returns_true() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        assert!(c.enqueue(yt_track("a")));
+        assert_eq!(c.queue_list().len(), 1);
+    }
+
+    #[test]
+    fn enqueue_skips_duplicate_returns_false() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        assert!(c.enqueue(yt_track("a")));
+        assert!(!c.enqueue(yt_track("a")));
+        assert_eq!(c.queue_list().len(), 1);
+    }
+
+    #[test]
+    fn enqueue_skips_current_track_as_duplicate() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.enqueue(yt_track("a"));
+        let _ = c.queue.start_or_next(); // "a" becomes current, queue empty
+        assert!(!c.enqueue(yt_track("a")));
+        assert!(c.queue_list().is_empty());
+    }
+
+    #[test]
+    fn remove_from_queue_removes_and_returns_true() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.enqueue(yt_track("a"));
+        c.enqueue(yt_track("b"));
+        assert!(c.remove_from_queue(0));
+        assert_eq!(c.queue_list().len(), 1);
+        assert_eq!(c.queue_list()[0].video_id, "b");
+    }
+
+    #[test]
+    fn remove_from_queue_out_of_bounds_returns_false() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.enqueue(yt_track("a"));
+        assert!(!c.remove_from_queue(5));
+        assert_eq!(c.queue_list().len(), 1);
+    }
+
+    #[test]
+    fn clear_queue_empties_upcoming_keeps_current() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.enqueue(yt_track("a"));
+        c.enqueue(yt_track("b"));
+        let _ = c.queue.start_or_next(); // "a" current, "b" queued
+        c.clear_queue();
+        assert!(c.queue_list().is_empty());
+        assert_eq!(c.current_track().unwrap().video_id, "a");
     }
 
     // === play_track_at_index ===============================================

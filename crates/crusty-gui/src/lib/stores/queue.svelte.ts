@@ -18,6 +18,8 @@ class QueueStore {
 
   // -- shared --
   error = $state<string | null>(null);
+  /** Transient informational notice (e.g. "Already in queue"). */
+  notice = $state<string | null>(null);
 
   get isEmpty(): boolean {
     return this.tracks.length === 0 && this.current === null;
@@ -43,16 +45,40 @@ class QueueStore {
     }
   }
 
-  /** Add a search result to the queue, then refresh the queue view. */
+  /** Add a search result to the queue, then refresh the queue view. Surfaces a
+   * notice if the track was a duplicate (already queued / playing). */
   async enqueue(video: VideoInfo): Promise<void> {
-    await this.#run(() => invokeCommand<void>('enqueue', { video }));
+    this.notice = null;
+    let added = true;
+    await this.#run(async () => {
+      added = await invokeCommand<boolean>('enqueue', { video });
+    });
+    if (!added) this.notice = 'Already in queue';
     await this.refresh();
   }
 
-  /** Add every current search result to the queue. */
+  /** Add every current search result to the queue, skipping duplicates. */
   async enqueueAll(): Promise<void> {
     if (this.results.length === 0) return;
-    await this.#run(() => invokeCommand<void>('enqueue_many', { videos: this.results }));
+    this.notice = null;
+    let count = 0;
+    await this.#run(async () => {
+      count = await invokeCommand<number>('enqueue_many', { videos: this.results });
+    });
+    const total = this.results.length;
+    if (count < total) this.notice = `Added ${count} of ${total} (skipped duplicates)`;
+    await this.refresh();
+  }
+
+  /** Remove the upcoming queue track at `index`, then refresh. */
+  async removeAt(index: number): Promise<void> {
+    await this.#run(() => invokeCommand<boolean>('remove_from_queue', { index }));
+    await this.refresh();
+  }
+
+  /** Clear all upcoming tracks (keeps the current track), then refresh. */
+  async clear(): Promise<void> {
+    await this.#run(() => invokeCommand<void>('clear_queue'));
     await this.refresh();
   }
 

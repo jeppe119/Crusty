@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Play, QueueList } from 'svelte-heros-v2';
+  import { Play, QueueList, Trash } from 'svelte-heros-v2';
   import { queue } from '$lib/stores/queue.svelte';
   import { formatDuration } from '$lib/format';
 
@@ -24,19 +24,36 @@
   {#if queue.error}
     <div class="alert alert-error text-sm">{queue.error}</div>
   {/if}
+  {#if queue.notice}
+    <div class="alert alert-info text-sm">{queue.notice}</div>
+  {/if}
 
   {#if queue.tracks.length > 0}
-    <ul class="menu bg-base-200 w-full flex-1 flex-nowrap overflow-auto rounded-box p-1">
+    <div class="flex items-center justify-between">
+      <span class="text-base-content/60 text-sm">Up next · {queue.tracks.length}</span>
+      <button class="btn btn-sm btn-ghost" onclick={() => queue.clear()}>
+        <Trash class="size-4" /> Clear
+      </button>
+    </div>
+
+    <ul class="bg-base-200 w-full flex-1 flex-nowrap overflow-auto rounded-box p-1">
       {#each queue.tracks as t, i (t.video_id + '-' + i)}
-        <li>
-          <button class="flex items-center gap-3" onclick={() => queue.playAt(i)}>
+        <li class="hover:bg-base-300 flex items-center gap-1 rounded-lg">
+          <button class="flex flex-1 items-center gap-3 p-2 text-left" onclick={() => queue.playAt(i)}>
             <span class="text-base-content/40 w-6 text-right text-xs tabular-nums">{i + 1}</span>
-            <div class="min-w-0 flex-1 text-left">
+            <div class="min-w-0 flex-1">
               <p class="truncate font-medium">{t.title}</p>
               <p class="text-base-content/60 truncate text-xs">
                 {t.uploader} · {formatDuration(t.duration)}
               </p>
             </div>
+          </button>
+          <button
+            class="btn btn-sm btn-circle btn-ghost mr-1"
+            aria-label="Remove from queue"
+            onclick={() => queue.removeAt(i)}
+          >
+            <Trash class="size-4" />
           </button>
         </li>
       {/each}

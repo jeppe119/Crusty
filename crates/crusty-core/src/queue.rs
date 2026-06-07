@@ -335,6 +335,27 @@ impl Queue {
         self.tracks.len()
     }
 
+    /// Returns `true` if `video_id` is already queued or is the current track.
+    ///
+    /// Used to deduplicate enqueues (the currently-playing track counts, so it
+    /// isn't re-added). History is intentionally NOT consulted — a previously
+    /// played track may legitimately be re-queued.
+    #[must_use]
+    pub fn contains_video_id(&self, video_id: &str) -> bool {
+        self.tracks.iter().any(|t| t.video_id == video_id)
+            || self
+                .current_track
+                .as_ref()
+                .is_some_and(|t| t.video_id == video_id)
+    }
+
+    /// Removes all upcoming tracks, leaving the current track and history
+    /// untouched. (The TUI achieves the same by replacing the whole `Queue`;
+    /// this is the surgical equivalent that preserves current/history.)
+    pub fn clear(&mut self) {
+        self.tracks.clear();
+    }
+
     // ==========================================
     // PLAYBACK: start_or_next()
     // ==========================================
@@ -815,5 +836,52 @@ mod tests {
         assert_eq!(queue.get_current().unwrap().video_id, "a");
         assert_eq!(queue.len(), 2);
         assert!(queue.get_history().is_empty());
+    }
+
+    #[test]
+    fn test_contains_video_id_matches_queued() {
+        let mut queue = Queue::new();
+        queue.add(make_track("a"));
+        queue.add(make_track("b"));
+        assert!(queue.contains_video_id("a"));
+        assert!(queue.contains_video_id("b"));
+        assert!(!queue.contains_video_id("c"));
+    }
+
+    #[test]
+    fn test_contains_video_id_matches_current() {
+        let mut queue = Queue::new();
+        queue.add(make_track("a"));
+        queue.start_or_next(); // "a" becomes current, queue empty
+        assert!(queue.contains_video_id("a"));
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn test_contains_video_id_ignores_history() {
+        let mut queue = Queue::new();
+        queue.add_to_history(make_track("old"));
+        // A previously played track is NOT considered "contained" — it may be
+        // legitimately re-queued.
+        assert!(!queue.contains_video_id("old"));
+    }
+
+    #[test]
+    fn test_clear_removes_upcoming_keeps_current_and_history() {
+        let mut queue = Queue::new();
+        queue.add(make_track("a"));
+        queue.add(make_track("b"));
+        queue.add(make_track("c"));
+        queue.next(); // current=a, queue=[b,c]
+        queue.add_to_history(make_track("h"));
+
+        queue.clear();
+
+        assert!(queue.is_empty());
+        assert_eq!(queue.len(), 0);
+        assert_eq!(queue.get_current().unwrap().video_id, "a");
+        // history retains the explicitly-added entry (next() also pushed nothing
+        // since "a" came straight from the queue front via next()).
+        assert!(queue.get_history().iter().any(|t| t.video_id == "h"));
     }
 }

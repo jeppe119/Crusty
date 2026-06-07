@@ -34,21 +34,37 @@ fn video_to_track(v: VideoInfo) -> Track {
     Track::new(v.id, v.title, v.duration, v.uploader, v.url)
 }
 
-/// Add a search result to the end of the queue.
+/// Add a search result to the end of the queue. Returns `true` if it was added,
+/// `false` if it was a duplicate (already queued / currently playing).
 #[tauri::command]
-pub fn enqueue(state: tauri::State<'_, AppState>, video: VideoInfo) {
+pub fn enqueue(state: tauri::State<'_, AppState>, video: VideoInfo) -> bool {
     let track = video_to_track(video);
-    state.with_playback(|pb| pb.enqueue(track));
+    state.with_playback(|pb| pb.enqueue(track))
 }
 
-/// Add many search results to the queue, preserving order.
+/// Add many search results to the queue, preserving order and skipping
+/// duplicates. Returns the number of tracks actually added.
 #[tauri::command]
-pub fn enqueue_many(state: tauri::State<'_, AppState>, videos: Vec<VideoInfo>) {
+pub fn enqueue_many(state: tauri::State<'_, AppState>, videos: Vec<VideoInfo>) -> usize {
     state.with_playback(|pb| {
-        for v in videos {
-            pb.enqueue(video_to_track(v));
-        }
-    });
+        videos
+            .into_iter()
+            .filter(|v| pb.enqueue(video_to_track(v.clone())))
+            .count()
+    })
+}
+
+/// Remove the upcoming queue track at `index`. Returns `true` if a track was
+/// removed, `false` if the index was out of bounds.
+#[tauri::command]
+pub fn remove_from_queue(state: tauri::State<'_, AppState>, index: usize) -> bool {
+    state.with_playback(|pb| pb.remove_from_queue(index))
+}
+
+/// Remove every upcoming track (keeps the current track + history).
+#[tauri::command]
+pub fn clear_queue(state: tauri::State<'_, AppState>) {
+    state.with_playback(|pb| pb.clear_queue());
 }
 
 /// Return the current queue + current track for rendering.
