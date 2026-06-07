@@ -164,6 +164,8 @@ fn spawn_mpris(app: &tauri::AppHandle) {
     use crusty_core::mpris::{serve_mpris, MprisAction};
 
     let controller = app.state::<AppState>().controller();
+    // Unbounded is fine: actions are rare, user-initiated control events
+    // (play/pause/next/raise) with no backpressure risk.
     let (action_tx, mut action_rx) = tokio::sync::mpsc::unbounded_channel();
 
     // The D-Bus server (can_raise = true: a GUI can raise its window).
@@ -190,7 +192,14 @@ fn spawn_mpris(app: &tauri::AppHandle) {
                 }
                 MprisAction::Stop => state.controller().stop(),
                 MprisAction::Quit => app.exit(0),
-                MprisAction::Raise => show_main_window(&app),
+                MprisAction::Raise => {
+                    // Marshal window ops to the main thread — GTK/Wayland window
+                    // calls have thread affinity on Linux. (This task runs on a
+                    // tokio thread; the tray "Show" path is already main-thread.)
+                    let app_for_closure = app.clone();
+                    let _ = app
+                        .run_on_main_thread(move || show_main_window(&app_for_closure));
+                }
             }
         }
     });

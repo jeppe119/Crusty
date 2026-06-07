@@ -264,3 +264,14 @@ in-phase. Remaining:
 - **[LOW] `loadPlaylistUrl` notice guard depends on `#run` clearing `error` first** — correct
   today; a comment would prevent a future refactor silently breaking the `if (!this.error)`
   guard. `crates/crusty-gui/src/lib/stores/queue.svelte.ts`.
+
+## From the Phase 3.4 `rust-reviewer` pass (tray + MPRIS + lifecycle)
+
+APPROVE, no CRITICAL/HIGH. MEDIUMs fixed in-phase (Raise marshalled to main thread via
+`run_on_main_thread`; unbounded-channel justification comment). Remaining:
+
+- **[LOW] Signal/panic exit skips save** — `save_on_exit` runs on `RunEvent::Exit`, which
+  does NOT fire on SIGTERM/SIGKILL or a thread panic, so queue/position/history aren't
+  saved on those paths. Pre-existing (the 3.3c-1 CloseRequested handler had the same gap).
+  If durability matters later: a SIGTERM handler that calls `app.exit(0)`, or periodic
+  state checkpointing. `crates/crusty-gui/src-tauri/src/lib.rs`.
