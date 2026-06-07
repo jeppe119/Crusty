@@ -117,7 +117,24 @@ Automated coverage (already green, not repeated here): `cargo test --workspace`
 | 9.4 | Restore where a cached file was deleted between sessions | Badge shows "Up next" (not a false "Now playing"); Space plays it | ☐ |
 | 9.5 | History survives a close/reopen | History tab still populated | ☐ |
 
-## 10. Theming (Phase 3.5 — not yet built; placeholder)
+## 10. Close-to-tray + tray menu + MPRIS (Phase 3.4)
+
+Requires a session bus (`playerctl` available) + a tray host (Waybar/panel).
+
+| # | Step | Expected | ☐ |
+|---|------|----------|---|
+| 10.1 | Click the window close (✕) button | Window hides; app keeps running (audio continues) | ☐ |
+| 10.2 | Find the Crusty tray icon, right-click | Menu with "Show Crusty" / "Quit" | ☐ |
+| 10.3 | Click "Show Crusty" | Window reappears, focused (and unminimized) | ☐ |
+| 10.4 | Right-click tray → "Quit" | App exits fully; session saved (verify via 9.2 next launch) | ☐ |
+| 10.5 | `playerctl -p crusty play-pause` | Toggles playback (== Space) | ☐ |
+| 10.6 | `playerctl -p crusty next` / `previous` | Advances / goes back | ☐ |
+| 10.7 | `playerctl -p crusty stop` | Stops playback | ☐ |
+| 10.8 | With window hidden, `playerctl -p crusty raise` (or media-key) | Window shows + focuses | ☐ |
+| 10.9 | After tray Quit, `pgrep yt-dlp` / `pgrep crusty` | None lingering | ☐ |
+| 10.10 | Close to tray, then Quit via tray | State saved on exit (queue/position/volume restore next launch) | ☐ |
+
+## 11. Theming (Phase 3.5 — not yet built; placeholder)
 
 | # | Step | Expected | ☐ |
 |---|------|----------|---|
@@ -135,6 +152,5 @@ Automated coverage (already green, not repeated here): `cargo test --workspace`
 
 ## Not yet implemented (don't test)
 
-MPRIS / playerctl (3.4) · close-to-tray + tray menu (3.4) · matugen live re-theme (3.5)
-· My Mix Library panel (M-mix UI) · ✓-on-imported-playlist (M-imported) · feed disk
-cache (M-feedcache).
+matugen live re-theme (3.5) · My Mix Library panel (M-mix UI) · ✓-on-imported-playlist
+(M-imported) · feed disk cache (M-feedcache).

@@ -429,7 +429,7 @@ crusty-yt pure tests green; `cargo test --workspace` green; manual search→enqu
 
 ---
 
-## 3.4 — Close-to-tray + tray menu + MPRIS (`can_raise=true`)
+## 3.4 — Close-to-tray + tray menu + MPRIS (`can_raise=true`) — ✅ DONE (manual QA pending)
 
 **Wiring:**
 - `WindowEvent::CloseRequested { api, .. }` → `window.hide()?; api.prevent_close();`
