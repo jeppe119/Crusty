@@ -2031,5 +2031,39 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(25));
             }
         }
+
+        /// Regression for the "no reactor running" panic: `load_queue_from_disk`
+        /// prefetches via the REAL `DownloadManager::spawn_download`, which calls
+        /// `tokio::spawn` and panics if invoked outside a Tokio runtime. This is a
+        /// `#[tokio::test]` (provides a reactor); under a plain `#[test]` it would
+        /// panic — which is exactly the startup bug we hit and fixed in `lib.rs`
+        /// by running the restore inside `tauri::async_runtime::spawn`.
+        #[tokio::test]
+        async fn load_queue_from_disk_prefetch_does_not_panic_without_reactor() {
+            let tmp = TempDir::new().unwrap();
+            let engine = AudioEngine::new();
+
+            // Seed a saved queue on disk (real PersistenceService).
+            let persistence = PersistenceService::from_dir(tmp.path().to_path_buf());
+            persistence
+                .save_queue(&PersistedQueue {
+                    tracks: vec![yt_track("a"), yt_track("b")],
+                    current_track: None,
+                })
+                .unwrap();
+
+            // Real DownloadManager (empty cache) -> prefetch will spawn_download.
+            let mut c = PlaybackController::new(
+                Queue::new(),
+                DownloadManager::with_cache(HashMap::new()),
+                engine.controller(),
+                persistence,
+                RecordingSink::new(),
+                None,
+            );
+
+            let restored = c.load_queue_from_disk();
+            assert_eq!(restored, 2); // reached here = no reactor panic
+        }
     }
 }

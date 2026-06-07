@@ -97,14 +97,21 @@ pub fn run() {
             // then resume playback position/volume (reads the saved track), so
             // ordering mirrors the TUI. queue.json and playback_state.json are
             // independent artifacts — the resumed track and the queue's current
-            // track may differ; that is intentional TUI parity, not a bug. Both
-            // best-effort under one lock pass.
-            app.state::<AppState>().with_playback(|pb| {
-                let restored = pb.load_queue_from_disk();
-                if restored > 0 {
-                    pb.emit_info(format!("Restored {restored} tracks from last session"));
-                }
-                pb.try_resume_playback();
+            // track may differ; that is intentional TUI parity, not a bug.
+            //
+            // MUST run on the async runtime: `load_queue_from_disk` prefetches via
+            // `spawn_download`, which calls `tokio::spawn` and panics ("no reactor")
+            // if invoked from the plain `setup` thread. The `with_playback` body is
+            // synchronous (no await under the lock).
+            let restore_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                restore_app.state::<AppState>().with_playback(|pb| {
+                    let restored = pb.load_queue_from_disk();
+                    if restored > 0 {
+                        pb.emit_info(format!("Restored {restored} tracks from last session"));
+                    }
+                    pb.try_resume_playback();
+                });
             });
 
             setup_tray(app.handle())?;
