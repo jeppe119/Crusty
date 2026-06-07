@@ -334,7 +334,7 @@ Rust unit tests for `SnapshotDto::from` (all states) ≥80% on `dto.rs`; `cargo 
 
 ---
 
-## 3.3a — Playback orchestrator (`src-tauri/src/playback.rs`) — HIGHEST RISK, TDD-first
+## 3.3a — Playback orchestrator (`src-tauri/src/playback.rs`) — HIGHEST RISK, TDD-first — ✅ DONE
 
 > Planned by `planner` + concurrency vetted by `architect` (APPROVE-WITH-CHANGES).
 > **Corrects two D5 errors:** (1) `DownloadManager` is **NOT `Clone`** (owns an
@@ -395,7 +395,7 @@ suite + verbatim policy port + the architect-vetted lock model.
 
 ---
 
-## 3.3b — `crusty-yt` search / feed / playlist commands + UI + auth
+## 3.3b — `crusty-yt` search / feed / playlist commands + UI + auth — ✅ DONE (smoke-tested live)
 
 **Wiring:** `YouTubeExtractor::search(q,n).await`; `feed::fetch_*` / `playlist::fetch_*`
 (sync → `tauri::async_runtime::spawn_blocking`, mirror TUI `actions.rs`); `BrowserAuth::*`.
@@ -491,6 +491,34 @@ gapless/crossfade/EQ/visualizer · drag-drop reorder polish · global media-key 
 beyond MPRIS · lyrics · multi-window · auto-update · Windows/macOS bundles (Linux-first) ·
 **the D5 shared `PlaybackController` extraction into core** (unifies TUI+GUI orchestration
 — do after v1 ships).
+
+---
+
+## 3.3 live smoke-test feedback (punch list) — captured after first real-window run
+
+Run: `cd crates/crusty-gui && bun run tauri dev` (note: bare `bun tauri dev` fails — must be
+`bun run tauri dev`). Validated on Hyprland/Wayland, CachyOS, AMD RX 7600.
+
+**Works end-to-end:** search · enqueue · queue view + click-to-play-at-index · library/feed
+(Saved Mixes, My Playlists incl PODS/Saved Private/etc, Liked Music with track counts) ·
+account picker (multiple Zen profiles detected) · seek ±10s · volume · auto-advance. Verdict:
+"GUI pretty good", "workable".
+
+Backlog (do before/with 3.6 polish):
+
+1. **[HIGH-UX] Download/buffering not visualized.** Skipping to an uncached track has a long
+   silent gap with no feedback. The orchestrator already tracks `currently_downloading` +
+   `pending_play_track`, but neither is surfaced to the UI. Plan: emit a "downloading"/
+   "buffering" signal (extend the `playback-status` event or add a field to the snapshot DTO),
+   show a spinner/"Downloading…" on the PlayerBar + the pending queue row.
+2. **[MED-UX] Account dropdown clips the window edge.** `dropdown-end` still overflows on the
+   right in the Tauri webview. Fix width/positioning (or switch to a JS-positioned popover) so
+   it stays inside the window.
+3. **[MED] No history view, no playlist management.** Feed is read-only browse+enqueue. The TUI
+   exposes history; the GUI doesn't yet. Playlist create/add-to/remove also absent. (History is
+   v1-adjacent; playlist *management* may be post-v1 — decide during 3.6.)
+4. **[LOW-UX] General visual polish** — spacing/hierarchy on queue + library; the `ul.menu`-as-
+   layout LOW from the frontend review (TECH_DEBT) overlaps here.
 
 ---
 
