@@ -14,7 +14,9 @@ mod dto;
 mod playback;
 mod state;
 
-use tauri::{Emitter, Manager};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 use crate::dto::{AudioEventDto, SnapshotDto};
 use crate::state::AppState;
@@ -25,6 +27,11 @@ const SNAPSHOT_EVENT: &str = "snapshot";
 const AUDIO_EVENT: &str = "audio-event";
 /// How often the download poller checks for completed downloads.
 const POLL_INTERVAL_MS: u64 = 100;
+/// Label of the main window (from `tauri.conf.json`).
+const MAIN_WINDOW: &str = "main";
+/// Tray menu item ids.
+const TRAY_SHOW: &str = "show";
+const TRAY_QUIT: &str = "quit";
 
 /// Build and run the Tauri application.
 ///
@@ -100,34 +107,116 @@ pub fn run() {
                 pb.try_resume_playback();
             });
 
+            setup_tray(app.handle())?;
+            spawn_mpris(app.handle());
+
             Ok(())
         })
         .on_window_event(handle_window_event)
-        .run(tauri::generate_context!())
-        .expect("error while running the Crusty GUI");
+        .build(tauri::generate_context!())
+        .expect("error while building the Crusty GUI")
+        // Persist + clean up on actual exit only (NOT window-close, which now
+        // hides to tray). `Exit` is the final, un-preventable event.
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                save_on_exit(app);
+            }
+        });
 }
 
-/// Persist the session when the main window is closing.
+/// Build the system tray: an icon with a right-click menu ("Show" / "Quit").
 ///
-/// On `CloseRequested` we abort in-flight downloads (so no orphaned `yt-dlp`
-/// lingers) and save queue + history + playback state. Saving is synchronous and
-/// runs under the controller lock, but completes in milliseconds (small JSON
-/// writes), which is acceptable on the close path. Errors are logged, not fatal —
-/// a failed save must never block the window from closing.
-fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
-    if !matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-        return;
+/// On Linux (libappindicator) the icon is invisible without a menu, and
+/// left-click is a no-op — so we always attach a menu and restore via it.
+fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, TRAY_SHOW, "Show Crusty", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, TRAY_QUIT, "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+
+    let mut builder = TrayIconBuilder::with_id("crusty-tray")
+        .tooltip("Crusty")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            TRAY_SHOW => show_main_window(app),
+            TRAY_QUIT => app.exit(0),
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
     }
-    // try_state (not state) — never panic on the close path if, somehow, state
-    // isn't managed yet. We do NOT call api.prevent_close, so the window closes
-    // normally once this synchronous save returns.
-    let Some(state) = window.try_state::<AppState>() else {
+    builder.build(app)?;
+    Ok(())
+}
+
+/// Show + focus the main window (tray "Show" and MPRIS `Raise`).
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Spawn the MPRIS D-Bus server + the action router that maps `MprisAction`s
+/// onto the orchestrator (so external `playerctl` control == in-app control).
+/// Failures (no session bus) are logged and swallowed — the GUI runs unaffected.
+fn spawn_mpris(app: &tauri::AppHandle) {
+    use crusty_core::mpris::{serve_mpris, MprisAction};
+
+    let controller = app.state::<AppState>().controller();
+    let (action_tx, mut action_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    // The D-Bus server (can_raise = true: a GUI can raise its window).
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = serve_mpris(controller, action_tx, true).await {
+            eprintln!("[crusty] MPRIS unavailable (no session bus?): {e}");
+        }
+    });
+
+    // The action router: external controls reuse the exact in-app code paths.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(action) = action_rx.recv().await {
+            let state = app.state::<AppState>();
+            match action {
+                MprisAction::PlayPause | MprisAction::Play => {
+                    let _ = state.with_playback(|pb| pb.toggle_pause_or_start());
+                }
+                MprisAction::Next => {
+                    let _ = state.with_playback(|pb| pb.play_next());
+                }
+                MprisAction::Previous => {
+                    let _ = state.with_playback(|pb| pb.play_previous());
+                }
+                MprisAction::Stop => state.controller().stop(),
+                MprisAction::Quit => app.exit(0),
+                MprisAction::Raise => show_main_window(&app),
+            }
+        }
+    });
+}
+
+/// Close-to-tray: intercept the main window's close button and hide instead of
+/// quitting, so playback continues in the background (restore via the tray
+/// "Show" item or MPRIS `Raise`). The app exits only via tray "Quit" / MPRIS
+/// `Quit`, where state is saved in [`save_on_exit`].
+fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
+    if let WindowEvent::CloseRequested { api, .. } = event {
+        let _ = window.hide();
+        api.prevent_close();
+    }
+}
+
+/// Persist the session + abort downloads on app exit. Mirrors the TUI's quit
+/// handler; runs once, synchronously, at `RunEvent::Exit`.
+fn save_on_exit(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
         return;
     };
     state.abort_downloads();
     let errors = state.with_playback(|pb| pb.save_state());
     for e in errors {
-        eprintln!("[crusty] failed to save on close: {e}");
+        eprintln!("[crusty] failed to save on exit: {e}");
     }
 }
 

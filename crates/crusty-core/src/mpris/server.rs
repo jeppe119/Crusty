@@ -34,6 +34,9 @@ pub enum MprisAction {
     Previous,
     /// Quit the application.
     Quit,
+    /// Bring the host's window to the front (GUI only; the host shows + focuses
+    /// its window). Only emitted when `can_raise` is true.
+    Raise,
 }
 
 /// The D-Bus interface implementation. Holds a cloneable engine controller for
@@ -77,8 +80,9 @@ impl RootInterface for CrustyMpris {
 
     async fn raise(&self) -> fdo::Result<()> {
         if self.can_raise {
-            // Reuse the action channel; the GUI host interprets this. (No
-            // dedicated Raise action yet — hosts may map Quit/None as needed.)
+            // The GUI host shows + focuses its window. The TUI sets
+            // `can_raise=false`, so this is a no-op there.
+            self.act(MprisAction::Raise);
         }
         Ok(())
     }
@@ -341,5 +345,27 @@ mod tests {
         let a = MprisAction::Next;
         let b = a; // Copy
         assert_eq!(a, b);
+    }
+
+    #[tokio::test]
+    async fn raise_enqueues_action_when_can_raise() {
+        let engine = crate::AudioEngine::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let imp = CrustyMpris::new(engine.controller(), tx, /* can_raise */ true);
+
+        imp.raise().await.unwrap();
+
+        assert_eq!(rx.try_recv().ok(), Some(MprisAction::Raise));
+    }
+
+    #[tokio::test]
+    async fn raise_is_noop_when_cannot_raise() {
+        let engine = crate::AudioEngine::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let imp = CrustyMpris::new(engine.controller(), tx, /* can_raise */ false);
+
+        imp.raise().await.unwrap();
+
+        assert!(rx.try_recv().is_err()); // nothing enqueued
     }
 }

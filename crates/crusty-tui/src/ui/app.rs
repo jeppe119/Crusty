@@ -543,6 +543,9 @@ impl MusicPlayerApp {
                         MprisAction::Previous => self.play_previous().await,
                         MprisAction::Stop => self.engine.stop(),
                         MprisAction::Quit => self.should_quit = true,
+                        // The TUI sets `can_raise=false`, so Raise is never
+                        // emitted here — a terminal cannot raise a window.
+                        MprisAction::Raise => {}
                     }
                 }
             }
