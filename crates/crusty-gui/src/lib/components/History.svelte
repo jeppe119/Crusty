@@ -27,9 +27,10 @@
         <li class="hover:bg-base-300 rounded-lg">
           <button
             class="flex w-full items-center gap-3 p-2 text-left"
+            aria-label={`Play ${t.title}`}
             onclick={() => queue.playFromHistory(i)}
           >
-            <Play class="text-base-content/40 size-4 shrink-0" />
+            <Play class="text-base-content/40 size-4 shrink-0" aria-hidden="true" />
             <div class="min-w-0 flex-1">
               <p class="truncate font-medium">{t.title}</p>
               <p class="text-base-content/60 truncate text-xs">

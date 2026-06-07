@@ -10,7 +10,33 @@
   import { handleKey, SHORTCUTS, type KeyContext } from '$lib/keyboard';
 
   type Tab = 'search' | 'queue' | 'history' | 'library';
+  const TABS: { id: Tab; label: string }[] = [
+    { id: 'search', label: 'Search' },
+    { id: 'queue', label: 'Queue' },
+    { id: 'history', label: 'History' },
+    { id: 'library', label: 'Library' },
+  ];
   let tab = $state<Tab>('search');
+
+  /** Switch tabs and move focus to the newly-active tab (ARIA roving tabindex). */
+  function selectTab(id: Tab, focus = false): void {
+    tab = id;
+    if (focus) {
+      void tick().then(() => document.getElementById(`tab-${id}`)?.focus());
+    }
+  }
+
+  /** ArrowLeft/Right move focus+selection between tabs, looping (ARIA pattern). */
+  function onTablistKeydown(e: KeyboardEvent): void {
+    const idx = TABS.findIndex((t) => t.id === tab);
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      selectTab(TABS[(idx + 1) % TABS.length].id, true);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      selectTab(TABS[(idx - 1 + TABS.length) % TABS.length].id, true);
+    }
+  }
   let helpOpen = $state(false);
   let helpDialog = $state<HTMLDialogElement | null>(null);
   /** The element to restore focus to when the help dialog closes. */
@@ -82,43 +108,26 @@
     <AccountPicker />
   </header>
 
-  <div role="tablist" class="tabs tabs-bordered px-4 pt-2">
-    <button
-      role="tab"
-      id="tab-search"
-      aria-selected={tab === 'search'}
-      aria-controls="panel-search"
-      class="tab"
-      class:tab-active={tab === 'search'}
-      onclick={() => (tab = 'search')}>Search</button
-    >
-    <button
-      role="tab"
-      id="tab-queue"
-      aria-selected={tab === 'queue'}
-      aria-controls="panel-queue"
-      class="tab"
-      class:tab-active={tab === 'queue'}
-      onclick={() => (tab = 'queue')}>Queue</button
-    >
-    <button
-      role="tab"
-      id="tab-history"
-      aria-selected={tab === 'history'}
-      aria-controls="panel-history"
-      class="tab"
-      class:tab-active={tab === 'history'}
-      onclick={() => (tab = 'history')}>History</button
-    >
-    <button
-      role="tab"
-      id="tab-library"
-      aria-selected={tab === 'library'}
-      aria-controls="panel-library"
-      class="tab"
-      class:tab-active={tab === 'library'}
-      onclick={() => (tab = 'library')}>Library</button
-    >
+  <!-- tabindex=-1: the tablist isn't a tab stop itself (roving tabindex lives on
+       the tab buttons); the handler catches Arrow keys bubbling from them. -->
+  <div
+    role="tablist"
+    tabindex={-1}
+    class="tabs tabs-bordered px-4 pt-2"
+    onkeydown={onTablistKeydown}
+  >
+    {#each TABS as t (t.id)}
+      <button
+        role="tab"
+        id="tab-{t.id}"
+        aria-selected={tab === t.id}
+        aria-controls="panel-{t.id}"
+        tabindex={tab === t.id ? 0 : -1}
+        class="tab"
+        class:tab-active={tab === t.id}
+        onclick={() => selectTab(t.id)}>{t.label}</button
+      >
+    {/each}
   </div>
 
   <main class="min-h-0 flex-1 overflow-hidden p-4">

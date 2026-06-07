@@ -17,6 +17,9 @@
   const currentLabel = $derived(
     player.isPlaying ? 'Now playing' : player.isPaused ? 'Paused' : 'Up next',
   );
+  const currentBadgeClass = $derived(
+    player.isPlaying ? 'badge-success' : player.isPaused ? 'badge-warning' : 'badge-ghost',
+  );
 
   let playlistUrl = $state('');
   let loadingPlaylist = $state(false);
@@ -59,7 +62,7 @@
         <p class="truncate font-semibold">{queue.current.title}</p>
         <p class="text-base-content/60 truncate text-xs">{queue.current.uploader}</p>
       </div>
-      <span class="badge badge-primary badge-sm">{currentLabel}</span>
+      <span class="badge badge-sm {currentBadgeClass}">{currentLabel}</span>
     </div>
   {/if}
 

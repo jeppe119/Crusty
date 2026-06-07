@@ -205,14 +205,21 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
     }
 
     /// Re-play a track from history (by index into the newest-first list as
-    /// returned by [`history`]). Enqueues it next-up if not already present,
-    /// then plays it. Returns `false` if the index is out of range.
+    /// returned by [`history`]). Makes it the queue's current track (without
+    /// disturbing the upcoming queue) and plays it. Returns `false` if the index
+    /// is out of range.
+    ///
+    /// Making it current keeps the single source of truth consistent:
+    /// `current_track()` (used by `get_queue` and `save_state`) matches what is
+    /// actually playing. History itself is left untouched.
     pub fn play_from_history(&mut self, index: usize) -> bool {
         let hist = self.history();
         let Some(track) = hist.get(index).cloned() else {
             return false;
         };
         self.clear_pending();
+        self.queue
+            .restore_queue(self.queue.get_queue_list(), Some(track.clone()));
         self.play_track_from_cache_or_download(&track);
         true
     }
@@ -1353,18 +1360,24 @@ mod tests {
     }
 
     #[test]
-    fn play_from_history_plays_newest_first_index() {
+    fn play_from_history_plays_and_sets_current_preserving_queue() {
         let tmp = TempDir::new().unwrap();
         let file = tmp.path().join("h.opus");
         fs::write(&file, b"x").unwrap();
         let dl = FakeDownloads::new().with_cached("new", file.to_str().unwrap());
         let (mut c, _) = make(SpyPlayer::new(), dl, &tmp);
+        c.enqueue(yt_track("q1")); // upcoming queue must survive a history replay
         c.queue.add_to_history(yt_track("old"));
         c.queue.add_to_history(yt_track("new"));
 
         assert!(c.play_from_history(0)); // index 0 = newest = "new"
-        let plays = c.player.plays();
-        assert_eq!(plays.len(), 1);
+
+        assert_eq!(c.player.plays().len(), 1);
+        // The replayed track is now the queue's current (no now-playing desync).
+        assert_eq!(c.current_track().unwrap().video_id, "new");
+        // Upcoming queue is untouched.
+        assert_eq!(c.queue_list().len(), 1);
+        assert_eq!(c.queue_list()[0].video_id, "q1");
     }
 
     #[test]

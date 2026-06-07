@@ -247,3 +247,20 @@ Remaining LOWs:
   `crates/crusty-gui/src/lib/components/Queue.svelte`.
 - **[LOW] enqueue dedup tests don't assert exact invoke arg shape** (unlike removeAt test).
   TS catches mistyping; consistency nicety. `crates/crusty-gui/src/lib/stores/stores.svelte.test.ts`.
+
+## From the Phase 3.3c-4 reviews (history + playlist-URL)
+
+rust HIGH (play_from_history now-playing/resume desync) + frontend HIGH (tablist roving
+tabindex + arrow nav) + cheap MEDIUMs (history item aria-label, badge color variants) fixed
+in-phase. Remaining:
+
+- **[MEDIUM] Current-track badge can mislabel on engine↔queue title mismatch** — the badge
+  derives only from `player.isPlaying/isPaused`; if the engine is playing a *different*
+  track than `queue.current` (e.g. a cache-restore race) it could show "Now playing" for
+  the wrong title. Robust fix: compare `player.snapshot.title` to `queue.current?.title`
+  and fall back to "Up next" on mismatch. `crates/crusty-gui/src/lib/components/Queue.svelte`.
+- **[LOW] Clear history / clear queue are instant + destructive** (no confirm/undo). Add a
+  confirm modal or undo-toast. `Queue.svelte` / `History.svelte`.
+- **[LOW] `loadPlaylistUrl` notice guard depends on `#run` clearing `error` first** — correct
+  today; a comment would prevent a future refactor silently breaking the `if (!this.error)`
+  guard. `crates/crusty-gui/src/lib/stores/queue.svelte.ts`.
