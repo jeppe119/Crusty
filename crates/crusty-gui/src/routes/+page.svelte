@@ -5,9 +5,11 @@
   import Feed from '$lib/components/Feed.svelte';
   import AccountPicker from '$lib/components/AccountPicker.svelte';
   import { player } from '$lib/stores/player.svelte';
+  import { handleKey, SHORTCUTS, type KeyContext } from '$lib/keyboard';
 
   type Tab = 'search' | 'queue' | 'library';
   let tab = $state<Tab>('search');
+  let helpOpen = $state(false);
 
   // Wire the engine bridge once the webview is up; tear down on unmount/HMR so
   // a re-created store singleton can cleanly re-register its listeners.
@@ -15,13 +17,40 @@
     void player.init();
     return () => player.dispose();
   });
+
+  const keyContext: KeyContext = {
+    setTab: (t) => (tab = t),
+    focusSearch: () => {
+      // The Search panel is now visible; focus its input on the next tick.
+      queueMicrotask(() => document.getElementById('search-input')?.focus());
+    },
+    toggleHelp: () => (helpOpen = !helpOpen),
+    closeHelp: () => {
+      if (!helpOpen) return false;
+      helpOpen = false;
+      return true;
+    },
+  };
+
+  function onKeydown(e: KeyboardEvent) {
+    if (handleKey(e, keyContext)) e.preventDefault();
+  }
 </script>
+
+<svelte:window onkeydown={onKeydown} />
 
 <div class="bg-base-100 text-base-content flex h-screen flex-col">
   <header class="navbar bg-base-200 min-h-12 px-4 shadow-sm">
     <div class="flex-1">
       <span class="text-lg font-bold">Crusty</span>
     </div>
+    <button
+      class="btn btn-sm btn-ghost btn-circle"
+      aria-label="Keyboard shortcuts"
+      onclick={() => (helpOpen = true)}
+    >
+      ?
+    </button>
     <AccountPicker />
   </header>
 
@@ -77,3 +106,33 @@
 
   <PlayerBar />
 </div>
+
+{#if helpOpen}
+  <!-- Keyboard shortcuts overlay -->
+  <div
+    class="modal modal-open"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Keyboard shortcuts"
+  >
+    <div class="modal-box max-w-sm">
+      <h3 class="mb-3 text-lg font-bold">Keyboard shortcuts</h3>
+      <ul class="flex flex-col gap-1">
+        {#each SHORTCUTS as s (s.keys)}
+          <li class="flex items-center justify-between gap-4 text-sm">
+            <kbd class="kbd kbd-sm">{s.keys}</kbd>
+            <span class="text-base-content/70">{s.action}</span>
+          </li>
+        {/each}
+      </ul>
+      <div class="modal-action">
+        <button class="btn btn-sm" onclick={() => (helpOpen = false)}>Close</button>
+      </div>
+    </div>
+    <button
+      class="modal-backdrop"
+      aria-label="Close shortcuts"
+      onclick={() => (helpOpen = false)}
+    ></button>
+  </div>
+{/if}

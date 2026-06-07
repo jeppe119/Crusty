@@ -12,6 +12,7 @@
 <section class="flex h-full flex-col gap-3">
   <form class="join w-full" onsubmit={onSubmit}>
     <input
+      id="search-input"
       class="input input-bordered join-item w-full"
       type="search"
       placeholder="Search YouTube…"
