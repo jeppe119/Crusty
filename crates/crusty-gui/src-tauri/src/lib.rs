@@ -78,7 +78,10 @@ pub fn run() {
 
             // Restore the previous session: queue first (sets current track),
             // then resume playback position/volume (reads the saved track), so
-            // ordering mirrors the TUI. Both best-effort under one lock pass.
+            // ordering mirrors the TUI. queue.json and playback_state.json are
+            // independent artifacts — the resumed track and the queue's current
+            // track may differ; that is intentional TUI parity, not a bug. Both
+            // best-effort under one lock pass.
             app.state::<AppState>().with_playback(|pb| {
                 let restored = pb.load_queue_from_disk();
                 if restored > 0 {
@@ -105,7 +108,12 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if !matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
         return;
     }
-    let state = window.state::<AppState>();
+    // try_state (not state) — never panic on the close path if, somehow, state
+    // isn't managed yet. We do NOT call api.prevent_close, so the window closes
+    // normally once this synchronous save returns.
+    let Some(state) = window.try_state::<AppState>() else {
+        return;
+    };
     state.abort_downloads();
     let errors = state.with_playback(|pb| pb.save_state());
     for e in errors {

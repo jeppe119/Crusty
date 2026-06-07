@@ -216,3 +216,19 @@ HIGH a11y findings (tab ARIA, playlist `aria-expanded`) were fixed in-phase. Rem
   `:focus-within` dropdown can't reflect open state imperatively. Documented in the
   component; `aria-haspopup` added. Full fix needs a JS-managed `$state<boolean>` open
   flag. `crates/crusty-gui/src/lib/components/AccountPicker.svelte`.
+
+## From the Phase 3.3c-1 `rust-reviewer` pass (lifecycle persistence)
+
+APPROVE, no CRITICAL/HIGH. Two cheap LOWs fixed in-phase (try_state on close path;
+resume-vs-queue independence comment). Remaining:
+
+- **[LOW] Download poller not stopped before/after `abort_all` on close** — the 100ms
+  poll task keeps running until process exit and could `ensure_next_tracks_ready ->
+  spawn_download` a fresh yt-dlp in the tiny gap before the process dies, partially
+  defeating the "no orphaned yt-dlp" intent. Window is tiny; only worth fixing if
+  orphaned children are observed. `crates/crusty-gui/src-tauri/src/lib.rs`.
+
+- **[LOW] `save_state` calls `player.snapshot()` under the controller lock** — a
+  blocking channel round-trip to the engine thread. Engine is alive at CloseRequested
+  so it's bounded, but it is a (brief) blocking call held under the guard.
+  `crates/crusty-gui/src-tauri/src/playback.rs` (`save_state`).
