@@ -506,11 +506,11 @@ account picker (multiple Zen profiles detected) · seek ±10s · volume · auto-
 
 Backlog (do before/with 3.6 polish):
 
-1. **[HIGH-UX] Download/buffering not visualized.** Skipping to an uncached track has a long
-   silent gap with no feedback. The orchestrator already tracks `currently_downloading` +
-   `pending_play_track`, but neither is surfaced to the UI. Plan: emit a "downloading"/
-   "buffering" signal (extend the `playback-status` event or add a field to the snapshot DTO),
-   show a spinner/"Downloading…" on the PlayerBar + the pending queue row.
+1. ~~**[HIGH-UX] Download/buffering not visualized.**~~ ✅ DONE (commits bfb1e56/69bac1f/e8da5c1).
+   PlaybackStatus gained DownloadStarted/DownloadFinished; orchestrator emits them (incl. the
+   abandon-on-navigation case so the spinner never sticks); player store tracks `downloading`;
+   PlayerBar shows a spinner + "Downloading: <title>". 9 new orchestrator tests; rust +
+   frontend reviews passed.
 2. **[MED-UX] Account dropdown clips the window edge.** `dropdown-end` still overflows on the
    right in the Tauri webview. Fix width/positioning (or switch to a JS-positioned popover) so
    it stays inside the window.
