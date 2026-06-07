@@ -68,6 +68,22 @@ custom component code, fewer bespoke widgets, visual consistency.
 > `[data-theme="crusty"] { --color-primary: var(--md-sys-color-primary); --color-base-100: var(--md-sys-color-surface); … }`.
 > The `@plugin` block carries only static fallback colors. This makes live re-theme
 > trivial (swap the injected `--md-sys-color-*` block; DaisyUI vars re-resolve).
+>
+> **Static fallback palette (no matugen on the user's machine).** When matugen is
+> unavailable (no `~/.config/crusty/theme.css`, or no wallpaper to derive from), the
+> `@plugin "daisyui/theme"` block ships these hard-coded brand colors. When matugen IS
+> present we let it generate from the wallpaper and the runtime bridge overrides these.
+>
+> | Hex | RGB | Suggested DaisyUI role |
+> |-----|-----|------------------------|
+> | `#ecba91` | (236,186,145) | `--color-base-200` / light surface |
+> | `#db7741` | (219,119,65)  | `--color-primary` |
+> | `#d4b98f` | (212,185,143) | `--color-base-300` / muted |
+> | `#904d29` | (144,77,41)   | `--color-primary-content` / dark accent |
+> | `#ff9b48` | (255,155,72)  | `--color-accent` / highlight |
+>
+> (Role mapping is a starting point — finalize during §3.5 against contrast/readability;
+> the warm amber `#db7741`→`#ff9b48` range is the brand spine.)
 
 ### Pinned versions (verified live via npm/crates.io, 2026; pin majors, use `^` for patches)
 
