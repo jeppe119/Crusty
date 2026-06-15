@@ -267,9 +267,13 @@ ul {
 
 .content__header {
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
+    align-items: center;
     gap: 1rem;
+}
+/* The title block keeps its natural width; the search bar takes the remaining
+ * space, pushing the `?` actions to the far right. */
+.content__header-titles {
+    flex-shrink: 0;
 }
 .content__eyebrow {
     color: var(--primary);
@@ -287,6 +291,63 @@ ul {
     display: flex;
     align-items: center;
     gap: 0.6rem;
+}
+/* Inline action bar on the header row (search query / playlist URL + button +
+ * optional toggle). Grows to fill the space between the title and the `?`,
+ * capped so it doesn't sprawl on very wide windows. */
+.header-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    /* Take all the free space between the title and the `?`, and center the
+     * field + toggle within it (roughly the middle of the content area). */
+    flex: 1;
+}
+.header-bar .toggle-row--inline {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+/* Search input with a clickable icon inside it on the right (no separate
+ * button). Capped width so it sits as a compact centered field. */
+.search-input {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 520px;
+}
+.search-input__field {
+    width: 100%;
+    /* Leave room for the icon on the right. */
+    padding-right: 2.25rem;
+}
+.search-input__icon {
+    position: absolute;
+    right: 0.5rem;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+    transition:
+        color 0.12s ease,
+        background 0.12s ease;
+}
+.search-input__icon:hover:not(:disabled) {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+.search-input__icon:disabled {
+    cursor: default;
+    opacity: 0.6;
 }
 
 /* --------------------------------------------------------------------------

@@ -49,33 +49,10 @@ pub fn QueuePanel() -> impl IntoView {
     });
 
     let view_mode = RwSignal::new(ViewMode::List);
-    let playlist_url = RwSignal::new(String::new());
-
-    let on_load_playlist = move |ev: leptos::ev::SubmitEvent| {
-        ev.prevent_default();
-        let url = playlist_url.get();
-        if url.trim().is_empty() {
-            return;
-        }
-        queue.load_playlist_url(url);
-        playlist_url.set(String::new());
-    };
 
     view! {
         <section class="panel">
-            <form class="field field--compact" on:submit=on_load_playlist>
-                <input
-                    class="input"
-                    type="url"
-                    placeholder="Add a YouTube/YT Music playlist URL…"
-                    aria-label="Playlist URL"
-                    prop:value=move || playlist_url.get()
-                    on:input=move |ev| playlist_url.set(event_target_value(&ev))
-                />
-                <button class="btn btn--primary btn--sm" type="submit">
-                    "Add"
-                </button>
-            </form>
+            // The playlist-URL field now lives in the page header (HeaderSearch).
 
             // Expanded "now playing" hero with inline transport.
             {move || {

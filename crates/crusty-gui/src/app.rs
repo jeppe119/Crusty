@@ -8,7 +8,7 @@ use lucide_leptos::{Clock, Disc3, ListMusic, Search as SearchIcon};
 use wasm_bindgen::JsCast;
 
 use crate::components::{
-    AccountPicker, Feed, History, PlayerBar, QueuePanel, Search, Settings, VideoStage,
+    AccountPicker, Feed, HeaderSearch, History, PlayerBar, QueuePanel, Search, Settings, VideoStage,
 };
 use crate::keyboard::{resolve_key, KeyAction, KeyLike, KeyState, Tab, Target, SHORTCUTS};
 use crate::stores::{logo_src, provide_stores, use_stores};
@@ -103,10 +103,13 @@ pub fn App() -> impl IntoView {
 
             <main class="content">
                 <div class="content__header">
-                    <div>
+                    <div class="content__header-titles">
                         <p class="content__eyebrow">{move || section_eyebrow(tab.get())}</p>
                         <h1 class="content__title">{move || tab_title(tab.get())}</h1>
                     </div>
+                    // The inline search/URL bar sits on the title row (per tab),
+                    // not as a full-width strip below the header.
+                    <HeaderSearch tab=tab.into() />
                     <div class="content__header-actions">
                         <button
                             class="btn btn--icon-sm btn--ghost"
@@ -183,10 +186,6 @@ fn Sidebar(tab: ReadSignal<Tab>, select_tab: Callback<Tab>) -> impl IntoView {
             </Show>
 
             <div class="sidebar__group-label">"Library"</div>
-            <button class=move || nav_class(Tab::Search) on:click=move |_| select_tab.run(Tab::Search)>
-                <SearchIcon attr:width="18" attr:height="18" />
-                "Search"
-            </button>
             <button class=move || nav_class(Tab::Queue) on:click=move |_| select_tab.run(Tab::Queue)>
                 <ListMusic attr:width="18" attr:height="18" />
                 "Queue"
@@ -195,11 +194,15 @@ fn Sidebar(tab: ReadSignal<Tab>, select_tab: Callback<Tab>) -> impl IntoView {
                 <Clock attr:width="18" attr:height="18" />
                 "History"
             </button>
-
-            <div class="sidebar__group-label">"Discover"</div>
             <button class=move || nav_class(Tab::Library) on:click=move |_| select_tab.run(Tab::Library)>
                 <Disc3 attr:width="18" attr:height="18" />
                 "Your Library"
+            </button>
+
+            <div class="sidebar__group-label">"Discover"</div>
+            <button class=move || nav_class(Tab::Search) on:click=move |_| select_tab.run(Tab::Search)>
+                <SearchIcon attr:width="18" attr:height="18" />
+                "Search"
             </button>
 
             <div class="sidebar__spacer"></div>
@@ -303,8 +306,8 @@ fn focus_element(id: &str) {
 /// Section eyebrow text shown above the title (decorative, mirrors the mockup).
 fn section_eyebrow(tab: Tab) -> &'static str {
     match tab {
-        Tab::Search | Tab::Queue | Tab::History => "Library",
-        Tab::Library => "Discover",
+        Tab::Queue | Tab::History | Tab::Library => "Library",
+        Tab::Search => "Discover",
     }
 }
 

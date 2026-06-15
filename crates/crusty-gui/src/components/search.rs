@@ -2,9 +2,7 @@
 //! grid (toggle), each with play-now / add-to-queue actions.
 
 use leptos::prelude::*;
-use lucide_leptos::{
-    Clock, LayoutGrid, List, ListMusic, ListPlus, Music, Play, Plus, Search as SearchIcon,
-};
+use lucide_leptos::{Clock, LayoutGrid, List, ListMusic, ListPlus, Music, Play, Plus};
 
 use crate::format::{format_duration, track_subtitle, yt_thumbnail};
 use crate::stores::use_stores;
@@ -21,51 +19,16 @@ pub fn Search() -> impl IntoView {
     let queue = use_stores().queue;
     let view_mode = RwSignal::new(ViewMode::Grid);
 
-    // Sync the music-only toggle from the backend on mount.
+    // Sync the music-only toggle from the backend on mount (the header toggle
+    // reads this state).
     Effect::new(move |_| {
         queue.refresh_music_only();
     });
 
-    let on_submit = move |ev: leptos::ev::SubmitEvent| {
-        ev.prevent_default();
-        queue.search();
-    };
-
     view! {
         <section class="panel">
-            // Compact search bar: input + button + the music-only toggle on one
-            // row, left-aligned and width-constrained (not full-page).
-            <form class="field field--compact" on:submit=on_submit>
-                <input
-                    id="search-input"
-                    class="input"
-                    type="search"
-                    placeholder="Search YouTube…"
-                    aria-label="Search query"
-                    prop:value=move || queue.query.get()
-                    on:input=move |ev| queue.query.set(event_target_value(&ev))
-                />
-                <button class="btn btn--primary" type="submit" prop:disabled=move || queue.searching.get()>
-                    {move || {
-                        if queue.searching.get() {
-                            view! { <span class="spinner"></span> }.into_any()
-                        } else {
-                            view! { <SearchIcon attr:width="18" attr:height="18" /> }.into_any()
-                        }
-                    }}
-                    "Search"
-                </button>
-                <label class="toggle-row toggle-row--inline">
-                    <input
-                        type="checkbox"
-                        class="toggle"
-                        prop:checked=move || queue.music_only.get()
-                        on:change=move |ev| queue.set_music_only(event_target_checked(&ev))
-                    />
-                    <span>"Music only (skip long videos)"</span>
-                </label>
-            </form>
-
+            // The search input + Search button + music-only toggle now live in
+            // the page header (see HeaderSearch); this panel renders results.
             {move || {
                 queue
                     .error
