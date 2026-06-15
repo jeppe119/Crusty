@@ -1,11 +1,10 @@
-# Frontend
-node_modules/
-/build/
-/.svelte-kit/
-/.vite/
+# Frontend (Leptos + Trunk)
+/dist/
+/.trunk/
+
+# This crate is its own Cargo workspace, so it has a local target/.
+/target/
 
 # Tauri generated
 src-tauri/gen/
 src-tauri/target/
-
-# NOTE: bun.lock IS committed (reproducible installs) — do not ignore it.

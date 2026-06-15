@@ -1,0 +1,18 @@
+# Trunk build configuration for the Crusty Leptos frontend.
+# Tauri's `beforeDevCommand` runs `trunk serve`; `beforeBuildCommand` runs `trunk build`.
+# The dev server port (1420) MUST match `build.devUrl` in src-tauri/tauri.conf.json.
+
+[build]
+target = "index.html"
+dist = "dist"
+
+[serve]
+# Tauri expects the frontend dev server here.
+addresses = ["127.0.0.1"]
+port = 1420
+# Disable Trunk's own auto-open; Tauri owns the window.
+open = false
+
+[watch]
+# Don't rebuild the WASM bundle when the Rust backend changes.
+ignore = ["src-tauri", "dist"]

@@ -241,6 +241,26 @@ impl PersistenceService {
         let path = self.config_dir.join("playback_state.json");
         let _ = fs::remove_file(path);
     }
+
+    // -- Volume (a global preference, independent of the resume track) -------
+
+    /// Persist the current output volume (0..=100). Stored separately from the
+    /// resume `playback_state` because volume is a global preference that must
+    /// survive even when the resume state is cleared (e.g. a track ending
+    /// naturally clears `playback_state.json`).
+    pub fn save_volume(&self, volume: u32) -> Result<()> {
+        let path = self.config_dir.join("volume.json");
+        let json = serde_json::to_string(&volume.min(100)).context("Failed to serialize volume")?;
+        write_atomic(&path, json.as_bytes()).context("Failed to write volume")
+    }
+
+    /// Load the persisted output volume, if any (clamped to 0..=100).
+    pub fn load_volume(&self) -> Option<u32> {
+        let path = self.config_dir.join("volume.json");
+        let data = fs::read_to_string(&path).ok()?;
+        let v: u32 = serde_json::from_str(&data).ok()?;
+        Some(v.min(100))
+    }
 }
 
 /// Saved playback position for resume-on-restart.
@@ -293,6 +313,35 @@ mod tests {
 
     fn service_in(dir: &std::path::Path) -> PersistenceService {
         PersistenceService::from_dir(dir.to_path_buf())
+    }
+
+    // -- volume tests --
+
+    #[test]
+    fn save_and_load_volume_round_trip() {
+        let tmp = TempDir::new().unwrap();
+        let svc = PersistenceService::from_dir(tmp.path().to_path_buf());
+        assert_eq!(svc.load_volume(), None);
+        svc.save_volume(42).unwrap();
+        assert_eq!(svc.load_volume(), Some(42));
+    }
+
+    #[test]
+    fn save_volume_clamps_above_100() {
+        let tmp = TempDir::new().unwrap();
+        let svc = PersistenceService::from_dir(tmp.path().to_path_buf());
+        svc.save_volume(250).unwrap();
+        assert_eq!(svc.load_volume(), Some(100));
+    }
+
+    #[test]
+    fn load_volume_survives_cleared_playback_state() {
+        // The whole point: volume persists independently of the resume track.
+        let tmp = TempDir::new().unwrap();
+        let svc = PersistenceService::from_dir(tmp.path().to_path_buf());
+        svc.save_volume(30).unwrap();
+        svc.clear_playback_state(); // no-op file-wise, but models the scenario
+        assert_eq!(svc.load_volume(), Some(30));
     }
 
     // -- write_atomic tests --

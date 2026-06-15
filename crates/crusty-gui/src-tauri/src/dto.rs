@@ -7,10 +7,11 @@
 
 use crusty_core::{AudioEvent, PlayerSnapshot, PlayerState};
 use crusty_yt::MixPlaylist;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Frontend view of a [`MixPlaylist`] (which is not itself `Serialize`).
-#[derive(Debug, Clone, Serialize, PartialEq)]
+/// `Deserialize` so it can round-trip through the library feed disk cache.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MixPlaylistDto {
     pub title: String,
     pub track_count: usize,

@@ -133,6 +133,23 @@ impl DownloadManager {
             .remove(video_id);
     }
 
+    /// Clear a recorded download *failure* for a video so a fresh
+    /// [`spawn_download`] will retry it.
+    ///
+    /// `spawn_download` refuses to re-download anything already in
+    /// `failed_downloads` (to avoid hammering a genuinely broken URL during
+    /// automatic prefetch). But when the user *explicitly* asks to play a track,
+    /// a stale transient failure (network blip at startup, expired cookies that
+    /// have since been fixed) must not block them forever. Call this on
+    /// user-initiated play paths before re-spawning. No-op if not failed.
+    pub fn clear_failure(&self, video_id: &str) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .failed_downloads
+            .remove(video_id);
+    }
+
     /// Spawn a background download for a track, respecting rate limits.
     /// `cookie_config` is optional browser cookie info: (use_from_browser, cookie_arg).
     /// Returns true if a download was actually spawned.

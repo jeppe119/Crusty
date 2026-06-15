@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="crusty">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Crusty</title>
+
+    <!-- Trunk: compile the frontend binary to WASM and inject the bootstrap.
+         `data-bin` disambiguates from the crate's library target.
+         `data-wasm-opt="0"` disables Trunk's bundled wasm-opt: version_123 rejects
+         the bulk-memory ops rustc emits (it would need --enable-bulk-memory, which
+         Trunk can't pass). The [profile.release] opt-level="z" + lto + strip in
+         Cargo.toml already minimize the bundle. -->
+    <link data-trunk rel="rust" data-bin="crusty-app" data-wasm-opt="0" />
+
+    <!-- App styles (hand-written dark theme; bridges matugen --md-sys-color-* tokens). -->
+    <link data-trunk rel="css" href="styles/main.css" />
+
+    <!-- Copy the assets dir (Crusty logo) into the dist root so the app can
+         reference /assets/crusty-logo.png. -->
+    <link data-trunk rel="copy-dir" href="assets" />
+  </head>
+  <body>
+    <!-- Leptos mounts into <body> (mount_to_body). -->
+  </body>
+</html>

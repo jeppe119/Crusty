@@ -150,12 +150,20 @@ Requires a session bus (`playerctl` available) + a tray host (Waybar/panel).
 | 10.9 | After tray Quit, `pgrep yt-dlp` / `pgrep crusty` | None lingering | ☐ |
 | 10.10 | Close to tray, then Quit via tray | State saved on exit (queue/position/volume restore next launch) | ☐ |
 
-## 11. Theming (Phase 3.5 — not yet built; placeholder)
+## 11. Theming (Phase 3.5 — matugen bridge)
+
+Prereq: matugen config from `themes/matugen/` merged into `~/.config/matugen/config.toml`
+(template → `~/.config/crusty/theme.css`). See `themes/matugen/README.md`.
 
 | # | Step | Expected | ☐ |
 |---|------|----------|---|
-| 10.1 | Launch with NO matugen theme present | Static fallback palette applies (`#db7741` primary, amber accents) | ☐ |
-| 10.2 | Launch with matugen `theme.css` present | Colors derive from wallpaper; fallback overridden at runtime | ☐ |
+| 11.1 | Launch with NO `~/.config/crusty/theme.css` present | App is fully styled with the static Material-dark fallback palette; no crash, no console error | ☐ |
+| 11.2 | Launch with `theme.css` already present | Colors derive from the wallpaper palette (DaisyUI primary/surface/etc. reflect matugen tokens), overriding the fallback | ☐ |
+| 11.3 | With the GUI open, run `matugen image <some-other-wallpaper>` | Colors update **live** within ~1s (no restart) — primary/surface/accent shift to the new palette | ☐ |
+| 11.4 | Run `matugen image` a few times in a row | Each rewrite re-themes; no flicker-to-fallback, no stacking of `<style id="matugen">` elements (inspect: exactly one) | ☐ |
+| 11.5 | Toggle OS color scheme (light ↔ dark) while open | `color-scheme` follows the OS (form controls / scrollbars adapt); palette itself stays matugen-derived | ☐ |
+| 11.6 | Delete `~/.config/crusty/theme.css` while open, then re-run matugen | After delete the app falls back gracefully (no crash); after the next matugen run colors return | ☐ |
+| 11.7 | DevTools → inspect `<head>` | A single `<style id="matugen">` containing only `--md-sys-color-*` declarations inside `:root { … }` (nothing else) | ☐ |
 
 ---
 
@@ -168,5 +176,4 @@ Requires a session bus (`playerctl` available) + a tray host (Waybar/panel).
 
 ## Not yet implemented (don't test)
 
-matugen live re-theme (3.5) · My Mix Library panel (M-mix UI) · ✓-on-imported-playlist
-(M-imported) · feed disk cache (M-feedcache).
+✓-on-imported-playlist (M-imported) · feed disk cache (M-feedcache).

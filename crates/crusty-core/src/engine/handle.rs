@@ -95,6 +95,21 @@ fn decode_from_file(path: &Path) -> Result<Decoder<std::fs::File>, String> {
     })
 }
 
+/// Best-effort total duration (seconds) of the decoded audio file, read from the
+/// decoder's own metadata. Used as a fallback when the caller-supplied duration
+/// is unknown (`0`) — e.g. tracks added via flat-playlist extraction, which
+/// carries no per-track duration. Returns `0.0` if the decoder can't report one.
+fn probe_duration_secs(path: &Path) -> f64 {
+    use rodio::Source;
+    match std::fs::File::open(path).ok().and_then(|f| Decoder::new(f).ok()) {
+        Some(decoder) => decoder
+            .total_duration()
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0),
+        None => 0.0,
+    }
+}
+
 // ============================================================================
 // Engine internal state (lives only on the engine thread).
 // ============================================================================
@@ -168,7 +183,14 @@ impl Engine {
                 self.state = PlayerState::Playing;
                 self.current_title = title;
                 self.current_artist = artist;
-                self.duration = if duration_secs > 0.0 { duration_secs } else { 0.0 };
+                // Prefer the caller's metadata duration; when it's unknown (0 —
+                // common for flat-playlist tracks), fall back to the decoder's
+                // own total duration so the progress bar still works.
+                self.duration = if duration_secs > 0.0 {
+                    duration_secs
+                } else {
+                    probe_duration_secs(&path)
+                };
                 self.start_time = Some(Instant::now());
                 self.pause_time = None;
                 self.total_paused_duration = Duration::ZERO;

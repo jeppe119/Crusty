@@ -79,6 +79,13 @@ pub fn clear_history(state: tauri::State<'_, AppState>) {
     state.with_playback(|pb| pb.clear_history());
 }
 
+/// Remove a single history entry by its newest-first index. Returns `true` if a
+/// track was removed, `false` if the index was out of bounds.
+#[tauri::command]
+pub fn remove_from_history(state: tauri::State<'_, AppState>, index: usize) -> bool {
+    state.with_playback(|pb| pb.remove_from_history(index))
+}
+
 /// Re-play a track from history by its newest-first index. Returns `false` if
 /// the index is out of range.
 #[tauri::command]

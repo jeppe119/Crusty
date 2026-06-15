@@ -1,0 +1,76 @@
+# Crusty desktop GUI — Leptos frontend (compiled to WASM by Trunk).
+#
+# This package is the frontend half of the Tauri app; the backend lives in
+# `src-tauri/` (a separate workspace member). Trunk builds this crate to WASM and
+# Tauri's `beforeDevCommand`/`beforeBuildCommand` run `trunk serve`/`trunk build`.
+#
+# NOTE: this package is intentionally NOT a member of the root workspace — it
+# targets `wasm32-unknown-unknown` and pulls in the wasm/leptos toolchain, which
+# we don't want polluting the headless `cargo build --workspace` (core/yt/tui).
+# Trunk builds it standalone. `[workspace]` below makes it its own (single-member)
+# workspace.
+#
+# `exclude = ["src-tauri"]` is REQUIRED: the Tauri backend at `src-tauri/` is a
+# member of the ROOT workspace (../../Cargo.toml). Without this exclude, an empty
+# `[workspace]` here auto-globs subdirectories and tries to claim `src-tauri`,
+# breaking `cargo tauri dev` ("believes it's in a workspace when it's not").
+[workspace]
+exclude = ["src-tauri"]
+
+[package]
+name = "crusty-gui-ui"
+version = "0.1.0"
+edition = "2021"
+description = "Crusty Leptos frontend (WASM)"
+authors = ["Newid"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Explicit binary target with a distinct name so Trunk has exactly one
+# unambiguous artifact to build (mirrors the oxide3D reference layout).
+[[bin]]
+name = "crusty-app"
+path = "src/main.rs"
+
+[dependencies]
+# --- Leptos (frontend, WASM) — pinned to the stable 0.8 line (oxide3D-proven) ---
+leptos = { version = "0.8", features = ["csr"] }
+leptos_meta = { version = "0.8" }
+
+# --- Icons (Lucide; requires leptos ^0.8) ---
+lucide-leptos = { version = "3", features = ["all-icons"] }
+
+# --- WASM / browser interop ---
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Event",
+    "EventTarget",
+    "KeyboardEvent",
+    "HtmlElement",
+    "HtmlInputElement",
+    "HtmlDialogElement",
+    "Element",
+    "Document",
+    "Window",
+    "MediaQueryList",
+    "MediaQueryListEvent",
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
+    "ScrollBehavior",
+] }
+
+# --- Serialization (shared wire shapes with the Tauri backend) ---
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde-wasm-bindgen = "0.6"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

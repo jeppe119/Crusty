@@ -51,6 +51,7 @@ pub fn run() {
             commands::audio::seek_relative,
             commands::audio::seek_to,
             commands::audio::set_volume,
+            commands::audio::persist_volume,
             commands::audio::get_snapshot,
             commands::queue::enqueue,
             commands::queue::enqueue_many,
@@ -59,6 +60,7 @@ pub fn run() {
             commands::queue::get_queue,
             commands::queue::get_history,
             commands::queue::clear_history,
+            commands::queue::remove_from_history,
             commands::queue::play_from_history,
             commands::queue::get_music_only,
             commands::queue::set_music_only,
@@ -73,6 +75,12 @@ pub fn run() {
             commands::yt::get_playlist_as_tracks,
             commands::yt::enqueue_playlist_url,
             commands::yt::get_my_mix,
+            commands::feed_cache::load_feed_cache,
+            commands::feed_cache::save_feed_cache,
+            commands::prefs::get_prefs,
+            commands::prefs::set_decorations,
+            commands::prefs::set_theme,
+            commands::prefs::set_logo,
             commands::auth::list_accounts,
             commands::auth::current_account,
             commands::auth::select_account,
@@ -86,6 +94,15 @@ pub fn run() {
                 format!("failed to build app state: {e}").into()
             })?;
             app.manage(state);
+
+            // Apply the saved window-decorations preference (tiling-WM users may
+            // have disabled the title bar). Best-effort.
+            {
+                let prefs = commands::prefs::load_prefs();
+                if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                    let _ = window.set_decorations(prefs.decorations);
+                }
+            }
 
             spawn_engine_bridges(app.handle());
             spawn_download_poller(app.handle());
@@ -106,6 +123,10 @@ pub fn run() {
             let restore_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 restore_app.state::<AppState>().with_playback(|pb| {
+                    // Restore the saved volume first, unconditionally — it's a
+                    // global preference that must survive even when there's no
+                    // resume track (e.g. last track ended naturally).
+                    pb.restore_volume();
                     let restored = pb.load_queue_from_disk();
                     if restored > 0 {
                         pb.emit_info(format!("Restored {restored} tracks from last session"));

@@ -4,24 +4,26 @@
   "version": "0.1.0",
   "identifier": "org.crusty.player",
   "build": {
-    "frontendDist": "../build",
-    "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "bun run dev",
-    "beforeBuildCommand": "bun run build"
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "trunk serve",
+    "beforeBuildCommand": "trunk build"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
+        "label": "main",
         "title": "Crusty",
-        "width": 1000,
-        "height": 700,
-        "minWidth": 640,
-        "minHeight": 480,
+        "width": 1180,
+        "height": 760,
+        "minWidth": 880,
+        "minHeight": 560,
         "resizable": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com https://*.ytimg.com https://yt3.ggpht.com https://*.googleusercontent.com; connect-src 'self' ipc: http://ipc.localhost; media-src 'self' asset: http://asset.localhost"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com https://*.ytimg.com https://yt3.ggpht.com https://*.googleusercontent.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; connect-src 'self' ipc: http://ipc.localhost; media-src 'self' asset: http://asset.localhost"
     }
   },
   "bundle": {

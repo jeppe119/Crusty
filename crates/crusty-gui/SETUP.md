@@ -2,16 +2,20 @@
 
 The desktop GUI is a [Tauri v2](https://tauri.app) app: a Rust backend
 (`src-tauri/`) wrapping the shared `crusty-core` + `crusty-yt` crates, with a
-SvelteKit SPA frontend (this directory).
+**Leptos** frontend (this directory) compiled to WebAssembly.
 
 ## Stack
 
-- **Toolchain:** [Bun](https://bun.sh) (install + scripts + Tauri CLI)
-- **Frontend:** SvelteKit (adapter-static SPA) · Svelte 5 (runes) · Tailwind v4 ·
-  DaisyUI v5 · [svelte-heros-v2](https://www.npmjs.com/package/svelte-heros-v2) icons
-- **Tests:** Vitest (jsdom for logic; browser mode via `vitest-browser-svelte` +
-  Playwright added later for components)
+- **Toolchain:** [Trunk](https://trunkrs.dev) (WASM bundler) + the Tauri CLI
+- **Frontend:** [Leptos 0.8](https://leptos.dev) (CSR/WASM, fine-grained
+  reactivity) · [lucide-leptos](https://crates.io/crates/lucide-leptos) icons ·
+  hand-written CSS (`styles/main.css`)
+- **Tests:** native `cargo test` for pure logic (format, keyboard dispatch,
+  matugen theme sanitizer) — no browser runtime needed
 - **Backend:** Tauri v2 (`tray-icon`), `tauri-plugin-fs`
+
+The frontend talks to the backend over Tauri IPC via thin `window.__TAURI__`
+bindings (`src/tauri.rs`); `tauri.conf.json` sets `withGlobalTauri: true`.
 
 ## System dependencies (Linux)
 
@@ -27,43 +31,86 @@ Tauri needs WebKitGTK + an app-indicator (tray) library + SVG rendering.
 > The legacy `libappindicator` (Arch) / `libappindicator3-dev` (Debian) also works
 > as a fallback, but `libayatana-appindicator` is preferred for Tauri v2.
 
-Also install **Bun** and a stable **Rust** toolchain. The Tauri CLI is provided as
-a Bun devDependency (`@tauri-apps/cli`) — no global install required.
+## Rust / WASM toolchain
 
-## Install
+A stable Rust toolchain with the WASM target + Trunk + the Tauri CLI:
 
 ```bash
-# from crates/crusty-gui/
-bun install
+rustup target add wasm32-unknown-unknown
+cargo install trunk            # WASM bundler (Tauri's before*Command runs this)
+cargo install tauri-cli        # provides `cargo tauri …`
 ```
+
+`rust-toolchain.toml` pins `stable` + the `wasm32-unknown-unknown` target for
+this crate.
 
 ## Develop
 
 ```bash
-# from crates/crusty-gui/  — opens a native window; hot-reloads the SPA
-bun run tauri dev
+# from crates/crusty-gui/  — opens a native window; Trunk hot-reloads the WASM SPA
+cargo tauri dev
 ```
+
+Tauri's `beforeDevCommand` runs `trunk serve` (dev server on `127.0.0.1:1420`,
+matching `build.devUrl`); the window loads from there.
 
 ## Build (release bundle)
 
 ```bash
 # from crates/crusty-gui/  — produces a packaged app under src-tauri/target/
-bun run tauri build
+cargo tauri build
 ```
+
+`beforeBuildCommand` runs `trunk build`, which emits the WASM bundle + assets into
+`dist/` (consumed by Tauri's `frontendDist: "../dist"`).
 
 ## Tests
 
 ```bash
-bun run test     # Vitest (jsdom) — pure logic + (later) component tests
-bun run check    # svelte-check type check
-```
+# from crates/crusty-gui/  — pure-logic unit tests (native target, no browser)
+cargo test
 
-The frontend-only build (no native bundling) is just `bun run build`, which emits
-the static SPA into `build/` (consumed by Tauri's `frontendDist`).
+# the WASM build itself is the type/compile gate:
+cargo build --target wasm32-unknown-unknown
+cargo clippy --target wasm32-unknown-unknown
+```
 
 ## CI notes
 
-- `cargo build --workspace` compiles the GUI Rust lib **without** bundling, so the
-  core/yt/tui test pipeline stays headless.
-- Full `bun run tauri build` (native bundle) and browser-mode Vitest require the
-  WebKitGTK system deps above — gate these behind a manual / desktop CI job.
+- This crate is **not** a member of the root Cargo workspace (it has its own
+  `[workspace]` table), so `cargo build --workspace` from the repo root compiles
+  only the headless core/yt/tui/`src-tauri` crates — the WASM/Leptos toolchain
+  never pollutes that pipeline.
+- The frontend WASM build (`trunk build`) and full native bundling
+  (`cargo tauri build`) require the WebKitGTK system deps above — gate these
+  behind a manual / desktop CI job.
+
+## Dynamic theming (matugen)
+
+The GUI tracks the active wallpaper palette via [matugen](https://github.com/InioX/matugen).
+At runtime `src/theme.rs` reads `~/.config/crusty/theme.css`, sanitizes it (only
+`--md-sys-color-*` declarations are accepted), and injects the tokens into a
+`<style id="matugen">`. `styles/main.css` maps those onto its `--bg`/`--fg`/`--primary`/…
+slots with static fallbacks, so the app works with or without matugen.
+
+To wire it up, matugen must emit that file. A template is vendored at
+`config/matugen/templates/crusty/theme.css.tpl`; install it and register the output:
+
+```bash
+# 1. Install the template
+mkdir -p ~/.config/matugen/templates/crusty
+cp config/matugen/templates/crusty/theme.css.tpl ~/.config/matugen/templates/crusty/
+
+# 2. Add to ~/.config/matugen/config.toml:
+#   [templates.crusty]
+#   input_path  = "~/.config/matugen/templates/crusty/theme.css.tpl"
+#   output_path = "~/.config/crusty/theme.css"
+#   (no post_hook — crusty-gui watches the file and re-injects live)
+
+# 3. Regenerate against the current wallpaper, e.g.
+matugen image <wallpaper> --prefer saturation -m dark
+```
+
+`BaseDirectory.Config` (= `3`) is what resolves the read against `~/.config`; the fs-plugin
+scope in `src-tauri/capabilities/default.json` allows `$CONFIG/crusty/theme.css`. Without the
+template the static `main.css` fallbacks apply and nothing breaks.

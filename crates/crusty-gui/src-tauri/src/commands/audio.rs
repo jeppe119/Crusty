@@ -43,8 +43,19 @@ pub fn seek_to(state: State<'_, AppState>, secs: f64) {
 
 #[tauri::command]
 pub fn set_volume(state: State<'_, AppState>, volume: u32) {
-    // The engine clamps internally; cap here too so the IPC contract is explicit.
-    state.controller().set_volume(volume.min(100));
+    // Live engine update only — cheap, no disk I/O (the lock is held only
+    // briefly). Fired on every slider-drag tick; persistence is the separate
+    // `persist_volume` command (drag end).
+    state.with_playback(|pb| pb.set_volume(volume));
+}
+
+#[tauri::command]
+pub fn persist_volume(state: State<'_, AppState>, volume: u32) {
+    // Persist on slider-drag *end* (not per tick), so the atomic fsync write is
+    // infrequent and the controller lock is held only briefly.
+    if let Err(e) = state.with_playback(|pb| pb.persist_volume(volume)) {
+        eprintln!("[crusty] {e}");
+    }
 }
 
 #[tauri::command]

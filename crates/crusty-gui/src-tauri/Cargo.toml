@@ -18,7 +18,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-fs = "2"
+# `watch` enables fs `watch`/`watchImmediate` (used to live-reload the matugen theme).
+tauri-plugin-fs = { version = "2", features = ["watch"] }
 
 # Shared framework-agnostic crates
 crusty-core = { path = "../../crusty-core", features = ["mpris"] }

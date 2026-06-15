@@ -57,11 +57,23 @@ pub fn fetch_playlist_tracks(
             }
 
             let title = json["title"].as_str().unwrap_or("Unknown").to_string();
-            let duration = json["duration"].as_u64().unwrap_or(0);
+            // yt-dlp emits `duration` as a JSON float (e.g. 241.0) in flat-playlist
+            // mode, so `as_u64()` returns None and we'd lose it. Read as f64 and
+            // round to whole seconds (falling back to an integer form just in case).
+            let duration = json["duration"]
+                .as_f64()
+                .map(|d| d.round() as u64)
+                .or_else(|| json["duration"].as_u64())
+                .unwrap_or(0);
+            // `uploader`/`channel` are usually absent in flat mode; fall back to
+            // the playlist's channel field, else leave empty (the UI hides empty
+            // uploaders rather than showing a misleading "Unknown").
             let uploader = json["uploader"]
                 .as_str()
                 .or_else(|| json["channel"].as_str())
-                .unwrap_or("Unknown")
+                .or_else(|| json["playlist_uploader"].as_str())
+                .or_else(|| json["playlist_channel"].as_str())
+                .unwrap_or("")
                 .to_string();
             let url = format!("https://www.youtube.com/watch?v={}", video_id);
 
@@ -98,6 +110,13 @@ pub fn fetch_my_mix(
 
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
+        // The YouTube Music home URL is not a yt-dlp-extractable playlist, so
+        // "Unsupported URL" is expected here, not a real failure. My Mix is a
+        // best-effort nicety — return an empty list quietly rather than erroring
+        // (and spamming stderr) so it simply doesn't appear in the library.
+        if error.contains("Unsupported URL") {
+            return Ok(Vec::new());
+        }
         eprintln!("yt-dlp my mix error: {}", error);
         return Err("yt-dlp failed — check logs for details".to_string());
     }

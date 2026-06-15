@@ -6,6 +6,22 @@
     "main"
   ],
   "permissions": [
-    "core:default"
+    "core:default",
+    {
+      "identifier": "fs:allow-read-text-file",
+      "allow": [{ "path": "$CONFIG/crusty/theme.css" }]
+    },
+    {
+      "identifier": "fs:allow-exists",
+      "allow": [{ "path": "$CONFIG/crusty/theme.css" }]
+    },
+    {
+      "identifier": "fs:allow-watch",
+      "allow": [{ "path": "$CONFIG/crusty/theme.css" }]
+    },
+    {
+      "identifier": "fs:allow-unwatch",
+      "allow": [{ "path": "$CONFIG/crusty/theme.css" }]
+    }
   ]
 }

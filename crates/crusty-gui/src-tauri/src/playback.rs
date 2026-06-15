@@ -52,6 +52,8 @@ pub trait Downloads {
     fn is_cached(&self, video_id: &str) -> bool;
     fn spawn_download(&self, track: &Track, cookie: CookieConfig) -> bool;
     fn remove_from_cache(&self, video_id: &str);
+    /// Clear a recorded failure so an explicit user play can retry it.
+    fn clear_failure(&self, video_id: &str);
     fn ensure_next_tracks_ready(&self, next: &[&Track], cookie: CookieConfig);
     fn get_cache_snapshot(&self) -> HashMap<String, String>;
     fn poll_completion(&mut self) -> Option<DownloadResult>;
@@ -116,6 +118,9 @@ impl Downloads for DownloadManager {
     }
     fn remove_from_cache(&self, video_id: &str) {
         DownloadManager::remove_from_cache(self, video_id);
+    }
+    fn clear_failure(&self, video_id: &str) {
+        DownloadManager::clear_failure(self, video_id);
     }
     fn ensure_next_tracks_ready(&self, next: &[&Track], cookie: CookieConfig) {
         DownloadManager::ensure_next_tracks_ready(self, next, cookie);
@@ -231,6 +236,20 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
         true
     }
 
+    /// Remove a single played-track from history by its **newest-first** index
+    /// (the same indexing `history()` / `play_from_history` use). Returns `false`
+    /// if the index is out of range. Translates to the core's oldest-first
+    /// storage before removing.
+    pub fn remove_from_history(&mut self, index: usize) -> bool {
+        let len = self.queue.get_history().len();
+        if index >= len {
+            return false;
+        }
+        // newest-first index `i` maps to oldest-first `len - 1 - i`.
+        let core_index = len - 1 - index;
+        self.queue.remove_history_at(core_index).is_some()
+    }
+
     /// Whether music-only mode is on (skips tracks > [`MAX_TRACK_DURATION_SECS`]).
     #[must_use]
     pub fn music_only(&self) -> bool {
@@ -331,8 +350,13 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
     }
 
     /// Mark `track` pending and start its download; record the in-flight title.
+    ///
+    /// This is a user-initiated play path, so first clear any recorded failure
+    /// for the track — a transient earlier failure (startup network blip, since-
+    /// fixed cookies) must not permanently block an explicit replay.
     fn spawn_pending(&mut self, track: &Track) {
         self.pending_play_track = Some(track.clone());
+        self.downloads.clear_failure(&track.video_id);
         if self
             .downloads
             .spawn_download(track, self.cookie_config.clone())
@@ -506,6 +530,39 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
         }
     }
 
+    /// Set the live output volume on the engine. Cheap and lock-safe (no disk
+    /// I/O), so it's safe to call on every slider-drag tick. Persistence is a
+    /// separate, debounced step — see [`persist_volume`](Self::persist_volume) —
+    /// to keep the controller lock held only briefly (no fsync under the lock).
+    pub fn set_volume(&self, volume: u32) {
+        self.player.set_volume(volume.min(100));
+    }
+
+    /// Persist the output volume to disk so the choice survives any exit path —
+    /// including close-to-tray followed by a kill/reboot, where the
+    /// `RunEvent::Exit` save never runs. (Mirrors the iframe, which persists its
+    /// own volume independently.) Called once on slider-drag *end*, not per tick,
+    /// so the brief atomic write is infrequent. Best-effort; returns any error.
+    pub fn persist_volume(&self, volume: u32) -> Result<(), String> {
+        self.persistence
+            .save_volume(volume.min(100))
+            .map_err(|e| format!("save volume: {e}"))
+    }
+
+    /// Restore the persisted output volume on startup. Runs unconditionally and
+    /// independently of the resume-track state, so volume survives a track that
+    /// ended naturally (which clears `playback_state`). Falls back to the
+    /// resume-state volume, then leaves the engine default if neither exists.
+    pub fn restore_volume(&self) {
+        if let Some(volume) = self
+            .persistence
+            .load_volume()
+            .or_else(|| self.persistence.load_playback_state().map(|s| s.volume))
+        {
+            self.player.set_volume(volume);
+        }
+    }
+
     /// Restore playback from saved state on startup (volume always; track only
     /// if its cached file still exists on disk).
     pub fn try_resume_playback(&mut self) {
@@ -580,6 +637,12 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
         };
         if let Err(e) = self.persistence.save_playback_state(&state) {
             errors.push(format!("save playback state: {e}"));
+        }
+
+        // Volume is a global preference saved independently of the resume track,
+        // so it survives a naturally-ended track (which clears playback_state).
+        if let Err(e) = self.persistence.save_volume(snapshot.volume) {
+            errors.push(format!("save volume: {e}"));
         }
 
         if let Err(e) = self.persistence.save_history(self.queue.get_history()) {
@@ -731,6 +794,7 @@ mod tests {
     enum DownloadCall {
         Spawn(String),
         Remove(String),
+        ClearFailure(String),
         EnsureNext(Vec<String>),
         AbortAll,
     }
@@ -792,6 +856,11 @@ mod tests {
             self.calls
                 .borrow_mut()
                 .push(DownloadCall::Remove(video_id.to_string()));
+        }
+        fn clear_failure(&self, video_id: &str) {
+            self.calls
+                .borrow_mut()
+                .push(DownloadCall::ClearFailure(video_id.to_string()));
         }
         fn ensure_next_tracks_ready(&self, next: &[&Track], _cookie: CookieConfig) {
             self.calls.borrow_mut().push(DownloadCall::EnsureNext(
@@ -987,6 +1056,28 @@ mod tests {
         assert_eq!(c.t_pending().as_deref(), Some("a"));
         assert_eq!(c.downloads.spawn_count(), 1);
         assert_eq!(c.t_downloading().as_deref(), Some("Title a"));
+    }
+
+    #[test]
+    fn explicit_play_clears_failure_before_spawn() {
+        // A user-initiated play must clear any recorded download failure first,
+        // so a prior transient failure can't permanently block replay.
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+
+        c.play_track_from_cache_or_download(&yt_track("a"));
+
+        let calls = c.downloads.calls();
+        let clear_pos = calls
+            .iter()
+            .position(|x| matches!(x, DownloadCall::ClearFailure(v) if v == "a"));
+        let spawn_pos = calls
+            .iter()
+            .position(|x| matches!(x, DownloadCall::Spawn(v) if v == "a"));
+        assert!(clear_pos.is_some(), "expected ClearFailure(a)");
+        assert!(spawn_pos.is_some(), "expected Spawn(a)");
+        // Clearing must happen BEFORE the spawn.
+        assert!(clear_pos < spawn_pos);
     }
 
     #[test]
@@ -1437,6 +1528,38 @@ mod tests {
     }
 
     #[test]
+    fn remove_from_history_removes_by_newest_first_index() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        // Stored oldest→newest; history() view is newest-first: [new, mid, old].
+        c.queue.add_to_history(yt_track("old"));
+        c.queue.add_to_history(yt_track("mid"));
+        c.queue.add_to_history(yt_track("new"));
+
+        // Remove index 0 (newest) → "new" gone, leaving [mid, old].
+        assert!(c.remove_from_history(0));
+        let h = c.history();
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].video_id, "mid");
+        assert_eq!(h[1].video_id, "old");
+
+        // Remove index 1 (oldest of the remaining) → leaves [mid].
+        assert!(c.remove_from_history(1));
+        let h = c.history();
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].video_id, "mid");
+    }
+
+    #[test]
+    fn remove_from_history_out_of_bounds_returns_false() {
+        let tmp = TempDir::new().unwrap();
+        let (mut c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+        c.queue.add_to_history(yt_track("a"));
+        assert!(!c.remove_from_history(5));
+        assert_eq!(c.history().len(), 1);
+    }
+
+    #[test]
     fn play_from_history_plays_and_sets_current_preserving_queue() {
         let tmp = TempDir::new().unwrap();
         let file = tmp.path().join("h.opus");
@@ -1772,6 +1895,37 @@ mod tests {
         let saved = c.persistence.load_playback_state().unwrap();
         assert!(saved.video_id.is_empty());
         assert_eq!(saved.volume, 55);
+    }
+
+    #[test]
+    fn set_volume_updates_engine_clamped_without_persisting() {
+        let tmp = TempDir::new().unwrap();
+        let player = SpyPlayer::new();
+        let (c, _) = make(player, FakeDownloads::new(), &tmp);
+
+        // Live engine update only — clamps, but does NOT touch disk (the
+        // per-drag-tick path must never fsync under the lock).
+        c.set_volume(150); // clamps to 100
+
+        assert!(matches!(
+            c.player.calls.borrow().last(),
+            Some(PlayerCall::SetVolume(100))
+        ));
+        assert_eq!(c.persistence.load_volume(), None);
+    }
+
+    #[test]
+    fn persist_volume_writes_immediately_and_clamps() {
+        let tmp = TempDir::new().unwrap();
+        let (c, _) = make(SpyPlayer::new(), FakeDownloads::new(), &tmp);
+
+        // No save_state() call — the volume must be persisted by persist_volume
+        // alone (the close-to-tray + kill/reboot regression being fixed).
+        c.persist_volume(150).unwrap(); // clamps to 100
+        assert_eq!(c.persistence.load_volume(), Some(100));
+
+        c.persist_volume(40).unwrap();
+        assert_eq!(c.persistence.load_volume(), Some(40));
     }
 
     #[test]

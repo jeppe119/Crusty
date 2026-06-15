@@ -1,0 +1,1261 @@
+/* ===========================================================================
+ * Crusty — Leptos desktop GUI styles.
+ *
+ * Hand-written dark theme inspired by modern music players (sidebar nav, hero
+ * card, list rows, bottom transport bar). Colors bridge matugen's
+ * `--md-sys-color-*` tokens (injected at runtime by the theme module into a
+ * `<style id="matugen">` element) with static Material-dark fallbacks via
+ * `var(--token, <fallback>)`, so the app is fully styled even before matugen
+ * has written `~/.config/crusty/theme.css`.
+ * ======================================================================== */
+
+:root {
+    /* DaisyUI-equivalent semantic slots, derived from matugen tokens. */
+    --bg: var(--md-sys-color-surface, #16151c);
+    --bg-2: var(--md-sys-color-surface-container, #1d1c25);
+    --bg-3: var(--md-sys-color-surface-container-high, #272630);
+    --bg-elev: var(--md-sys-color-surface-container-highest, #302f3b);
+    --fg: var(--md-sys-color-on-surface, #e6e1e9);
+    --fg-muted: color-mix(
+        in srgb,
+        var(--md-sys-color-on-surface, #e6e1e9) 60%,
+        transparent
+    );
+    --fg-faint: color-mix(
+        in srgb,
+        var(--md-sys-color-on-surface, #e6e1e9) 38%,
+        transparent
+    );
+
+    --primary: var(--md-sys-color-primary, #e0436a);
+    --primary-fg: var(--md-sys-color-on-primary, #ffffff);
+    --accent: var(--md-sys-color-tertiary, #8ab4f8);
+    --error: var(--md-sys-color-error, #ffb4ab);
+    --error-fg: var(--md-sys-color-on-error, #690005);
+    --success: #4caf7c;
+    --warning: #f5c518;
+
+    --border: color-mix(in srgb, var(--fg) 12%, transparent);
+    --radius: 0.625rem;
+    --radius-lg: 1rem;
+
+    --sidebar-w: 232px;
+    --player-h: 88px;
+
+    color-scheme: dark;
+}
+
+/* Static theme variants (selected via the Settings menu → `data-theme`).
+ * "matugen" maps to data-theme="crusty" and uses the wallpaper-derived tokens
+ * injected at runtime by theme.rs (with the :root fallbacks above). These two
+ * override the brand color tokens for users who prefer a fixed palette. */
+
+/* crusty-c — charcoal + orange (EEEEEE / 686D76 / 373A40 / DC5F00). */
+[data-theme="crusty-c"] {
+    --bg: #2b2e33;
+    --bg-2: #373a40;
+    --bg-3: #41454c;
+    --bg-elev: #4b4f57;
+    --fg: #eeeeee;
+    --fg-muted: color-mix(in srgb, #eeeeee 66%, transparent);
+    --fg-faint: color-mix(in srgb, #eeeeee 42%, transparent);
+    --primary: #dc5f00;
+    --primary-fg: #eeeeee;
+    --accent: #686d76;
+    --border: color-mix(in srgb, #686d76 45%, transparent);
+}
+
+/* crusty-v — warm amber. */
+[data-theme="crusty-v"] {
+    --bg: #1a1410;
+    --bg-2: #221a13;
+    --bg-3: #2c2118;
+    --bg-elev: #38291c;
+    --primary: #db7741;
+    --primary-fg: #2a1404;
+    --accent: #ff9b48;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+}
+
+body {
+    font-family:
+        "Inter",
+        system-ui,
+        -apple-system,
+        "Segoe UI",
+        Roboto,
+        "Helvetica Neue",
+        Arial,
+        sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+}
+
+button {
+    font: inherit;
+    color: inherit;
+    border: none;
+    background: none;
+    cursor: pointer;
+}
+
+input {
+    font: inherit;
+}
+
+ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+::-webkit-scrollbar-thumb {
+    background: var(--bg-elev);
+    border-radius: 10px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--fg) 25%, transparent);
+    background-clip: content-box;
+}
+
+/* --------------------------------------------------------------------------
+ * App shell — sidebar + content + bottom player bar.
+ * ----------------------------------------------------------------------- */
+.app {
+    display: grid;
+    grid-template-columns: var(--sidebar-w) 1fr;
+    grid-template-rows: 1fr var(--player-h);
+    grid-template-areas:
+        "sidebar content"
+        "player  player";
+    height: 100vh;
+    background:
+        radial-gradient(
+            1200px 600px at 80% -10%,
+            color-mix(in srgb, var(--primary) 10%, transparent),
+            transparent 60%
+        ),
+        var(--bg);
+}
+
+/* --- Sidebar --- */
+.sidebar {
+    grid-area: sidebar;
+    background: color-mix(in srgb, var(--bg) 70%, #000);
+    border-right: 1px solid var(--border);
+    padding: 0.5rem 0.75rem 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    /* The account dropdown (bottom of the sidebar) must float above the content
+   * grid cell, so the sidebar establishes a higher stacking context. Visible
+   * overflow lets the upward-opening menu escape the sidebar bounds. */
+    position: relative;
+    z-index: 20;
+    overflow: visible;
+}
+
+.sidebar__brand {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+    padding: 0 0.75rem 0.5rem;
+    font-weight: 800;
+    font-size: 1.15rem;
+    letter-spacing: -0.01em;
+    text-align: center;
+}
+.sidebar__brand svg {
+    color: var(--primary);
+}
+.sidebar__logo {
+    /* Big square mascot (the PNG is a trimmed 1:1 square). Explicit equal
+     * width/height + contain shows the whole figure with no clipping. */
+    width: 280px;
+    height: 280px;
+    object-fit: contain;
+    display: block;
+    flex-shrink: 0;
+    /* Trim the PNG's internal top/bottom whitespace so it sits near the top and
+     * the name tucks under it (negative margins only affect surrounding layout,
+     * not the rendered image — no clipping). */
+    margin-top: -2rem;
+    margin-bottom: -2rem;
+}
+
+.sidebar__group-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--fg-faint);
+    padding: 1rem 0.85rem 0.4rem;
+}
+
+.nav-item {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    width: 100%;
+    padding: 0.6rem 0.85rem;
+    border-radius: var(--radius);
+    color: var(--fg-muted);
+    font-weight: 600;
+    text-align: left;
+    transition:
+        background 0.15s ease,
+        color 0.15s ease;
+}
+.nav-item:hover {
+    background: var(--bg-2);
+    color: var(--fg);
+}
+.nav-item--active {
+    color: var(--primary);
+}
+.nav-item--active:hover {
+    color: var(--primary);
+}
+.nav-item svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+}
+
+.sidebar__spacer {
+    flex: 1;
+}
+
+/* Account block pinned to the bottom of the sidebar (XD layout). Its own
+ * stacking context so the upward dropdown paints above sibling content. */
+.sidebar__account {
+    margin-top: auto;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+    position: relative;
+    z-index: 60;
+}
+
+/* --- Content area --- */
+.content {
+    grid-area: content;
+    overflow-y: auto;
+    padding: 1.75rem 2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.content__header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+}
+.content__eyebrow {
+    color: var(--primary);
+    font-weight: 700;
+    font-size: 0.85rem;
+    margin: 0 0 0.15rem;
+}
+.content__title {
+    margin: 0;
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+}
+.content__header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+/* --------------------------------------------------------------------------
+ * Buttons.
+ * ----------------------------------------------------------------------- */
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.55rem 1rem;
+    border-radius: var(--radius);
+    background: var(--bg-3);
+    color: var(--fg);
+    font-weight: 600;
+    transition:
+        background 0.15s ease,
+        transform 0.05s ease,
+        opacity 0.15s ease;
+}
+.btn:hover {
+    background: var(--bg-elev);
+}
+.btn:active {
+    transform: scale(0.97);
+}
+.btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.btn--primary {
+    background: var(--primary);
+    color: var(--primary-fg);
+}
+.btn--primary:hover {
+    background: color-mix(in srgb, var(--primary) 88%, #fff);
+}
+.btn--ghost {
+    background: transparent;
+}
+.btn--ghost:hover {
+    background: var(--bg-2);
+}
+/* Toggled-on state (e.g. the video-mode button). */
+.btn--active {
+    color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 16%, transparent);
+}
+.btn--sm {
+    padding: 0.35rem 0.7rem;
+    font-size: 0.85rem;
+}
+.btn--icon {
+    padding: 0;
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
+}
+.btn--icon-sm {
+    padding: 0;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+}
+.btn svg {
+    width: 18px;
+    height: 18px;
+}
+
+/* --------------------------------------------------------------------------
+ * Cards, lists, rows.
+ * ----------------------------------------------------------------------- */
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    min-height: 0;
+    flex: 1;
+}
+
+.card {
+    background: var(--bg-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 1rem;
+}
+
+/* Plain transparent list — no card background/border (design feedback). */
+.list {
+    padding: 0.2rem 0;
+    overflow-y: auto;
+    flex: 1;
+    min-height: 0;
+}
+
+/* Hide a container (list or grid) while empty/inactive so the placeholder or the
+ * other view mode shows alone (the keyed <For> stays mounted for incremental
+ * diffing). `!important` because `.list`/`.grid` are equal-specificity single
+ * classes defined later in the sheet, which would otherwise win. */
+.list--hidden {
+    display: none !important;
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.55rem 0.65rem;
+    border-radius: var(--radius);
+    transition: background 0.12s ease;
+}
+.row:hover {
+    background: var(--bg-3);
+}
+/* Keyboard cursor selection (j/k). A left accent bar + subtle fill so it reads
+ * distinctly from hover. */
+.row--selected {
+    background: color-mix(in srgb, var(--primary) 14%, var(--bg-3));
+    box-shadow: inset 3px 0 0 0 var(--primary);
+}
+.row__index {
+    width: 1.4rem;
+    text-align: right;
+    color: var(--fg-faint);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.8rem;
+}
+.row__main {
+    min-width: 0;
+    flex: 1;
+}
+.row__title {
+    margin: 0;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.row__sub {
+    margin: 0.1rem 0 0;
+    color: var(--fg-muted);
+    font-size: 0.8rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.row__click {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    padding: 0;
+}
+
+.thumb {
+    width: 44px;
+    height: 44px;
+    border-radius: 0.5rem;
+    object-fit: cover;
+    background: var(--bg-3);
+    flex-shrink: 0;
+}
+
+/* Pills are now plain colored text (no background), per design feedback. */
+.badge {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--fg-muted);
+    white-space: nowrap;
+}
+.badge--success {
+    color: var(--success);
+}
+.badge--warning {
+    color: var(--warning);
+}
+
+/* A borderless "current track" banner (no card background). */
+.now-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.25rem 0.65rem 0.6rem;
+}
+
+/* Expanded "now playing" hero banner shown atop the Queue while a track plays.
+ * Full-width, large art, big title + inline transport. */
+.now-hero {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    padding: 1.1rem 1.25rem;
+    border-radius: var(--radius-lg);
+    background:
+        linear-gradient(
+            90deg,
+            color-mix(in srgb, var(--primary) 16%, transparent),
+            transparent 70%
+        ),
+        var(--bg-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+}
+.now-hero__art {
+    width: 84px;
+    height: 84px;
+    border-radius: var(--radius);
+    object-fit: cover;
+    flex-shrink: 0;
+    background: var(--bg-3);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.now-hero__art--ph {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fg-faint);
+}
+.now-hero__main {
+    min-width: 0;
+    flex: 1;
+}
+.now-hero__eyebrow {
+    margin: 0;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--primary);
+}
+.now-hero__title {
+    margin: 0.1rem 0 0;
+    font-size: 1.35rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+}
+.now-hero__sub {
+    margin: 0.15rem 0 0;
+    color: var(--fg-muted);
+}
+.now-hero__transport {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+ * Inputs.
+ * ----------------------------------------------------------------------- */
+.input {
+    width: 100%;
+    padding: 0.6rem 0.85rem;
+    border-radius: var(--radius);
+    background: var(--bg-2);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    outline: none;
+    transition: border-color 0.15s ease;
+}
+.input:focus {
+    border-color: var(--primary);
+}
+.input::placeholder {
+    color: var(--fg-faint);
+}
+
+.field {
+    display: flex;
+    gap: 0.5rem;
+}
+.field .input {
+    flex: 1;
+}
+/* Compact search/URL bar: left-aligned, width-constrained (not full-page), with
+ * its controls (button, inline toggle) sitting beside the input on one row. */
+.field--compact {
+    align-items: center;
+    flex-wrap: wrap;
+    max-width: 720px;
+}
+.field--compact .input {
+    flex: 1 1 320px;
+}
+/* The music-only toggle when it lives inline in the search bar. */
+.toggle-row--inline {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.toggle-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    color: var(--fg-muted);
+    font-size: 0.85rem;
+    cursor: pointer;
+    user-select: none;
+}
+
+/* Alerts / notices. */
+.alert {
+    padding: 0.6rem 0.85rem;
+    border-radius: var(--radius);
+    font-size: 0.85rem;
+}
+.alert--error {
+    background: color-mix(in srgb, var(--error) 18%, transparent);
+    color: var(--error);
+}
+.alert--info {
+    background: var(--bg-3);
+    color: var(--fg);
+}
+
+/* Empty / hint states. */
+.empty {
+    margin: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--fg-faint);
+    text-align: center;
+    padding: 2rem;
+}
+.empty svg {
+    width: 34px;
+    height: 34px;
+    opacity: 0.6;
+}
+
+/* Spinner. */
+.spinner {
+    width: 1.1em;
+    height: 1.1em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 999px;
+    display: inline-block;
+    animation: spin 0.7s linear infinite;
+}
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Player bar (bottom).
+ * ----------------------------------------------------------------------- */
+.player {
+    grid-area: player;
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    padding: 0 1.5rem;
+    background: color-mix(in srgb, var(--bg) 60%, #000);
+    border-top: 1px solid var(--border);
+}
+.player__now {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    width: 260px;
+    min-width: 0;
+}
+.player__now-text {
+    min-width: 0;
+}
+.player__transport {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+.player__seek {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+.player__time {
+    color: var(--fg-muted);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    width: 2.6rem;
+    flex-shrink: 0;
+}
+.player__time--right {
+    text-align: left;
+}
+.player__time--left {
+    text-align: right;
+}
+.player__volume {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 130px;
+    color: var(--fg-muted);
+}
+.player__downloading {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--primary);
+    font-weight: 600;
+    min-width: 0;
+}
+.player__downloading span.label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Marquee: scrolls the text only when it overflows its container (a class is
+ * toggled from JS after measuring). When not overflowing it behaves like a
+ * normal truncating line. */
+.marquee {
+    overflow: hidden;
+    white-space: nowrap;
+    position: relative;
+}
+.marquee__inner {
+    display: inline-block;
+    white-space: nowrap;
+    /* Default: truncate within the container. */
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+}
+.marquee--scroll .marquee__inner {
+    max-width: none;
+    text-overflow: clip;
+    /* Pause at the start, scroll to fully reveal the end, pause, loop. The
+   * distance is set inline via --shift (negative px) per element. */
+    animation: marquee-scroll 8s ease-in-out infinite alternate;
+}
+@keyframes marquee-scroll {
+    0%,
+    15% {
+        transform: translateX(0);
+    }
+    85%,
+    100% {
+        transform: translateX(var(--shift, 0));
+    }
+}
+/* Respect reduced-motion: never scroll, just truncate. */
+@media (prefers-reduced-motion: reduce) {
+    .marquee--scroll .marquee__inner {
+        animation: none;
+        text-overflow: ellipsis;
+        max-width: 100%;
+    }
+}
+
+/* Range slider — themed. */
+input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--bg-elev);
+    outline: none;
+    cursor: pointer;
+}
+input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 13px;
+    height: 13px;
+    border-radius: 999px;
+    background: var(--primary);
+    border: none;
+    transition: transform 0.1s ease;
+}
+input[type="range"]::-webkit-slider-thumb:hover {
+    transform: scale(1.2);
+}
+input[type="range"]:disabled {
+    opacity: 0.5;
+}
+input[type="range"].range--volume::-webkit-slider-thumb {
+    background: var(--fg-muted);
+}
+
+/* Checkbox toggle (music-only). */
+input[type="checkbox"].toggle {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 36px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--bg-elev);
+    position: relative;
+    cursor: pointer;
+    transition: background 0.15s ease;
+    flex-shrink: 0;
+}
+input[type="checkbox"].toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: var(--fg);
+    transition: transform 0.15s ease;
+}
+input[type="checkbox"].toggle:checked {
+    background: var(--primary);
+}
+input[type="checkbox"].toggle:checked::after {
+    transform: translateX(16px);
+    background: var(--primary-fg);
+}
+
+/* --------------------------------------------------------------------------
+ * Sections, headings, dropdown (account picker), dialog (help).
+ * ----------------------------------------------------------------------- */
+.section-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+    margin: 0.75rem 0 0.35rem;
+}
+
+.row-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+/* Account dropdown. */
+.dropdown {
+    position: relative;
+}
+/* Invisible full-viewport layer that catches outside clicks to close the menu.
+ * Sits below the menu (z-index 90 < 100) but above the rest of the app. */
+.dropdown__backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+}
+.dropdown__menu {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 0.5rem);
+    width: 260px;
+    max-width: calc(var(--sidebar-w) + 40px);
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+    padding: 0.85rem;
+    z-index: 100;
+}
+/* Account trigger fills the sidebar account block width. */
+.sidebar__account .dropdown,
+.sidebar__account .dropdown > button {
+    width: 100%;
+}
+.sidebar__account .dropdown > button {
+    justify-content: flex-start;
+}
+
+/* Help dialog (native <dialog>). */
+dialog.modal {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--bg-elev);
+    color: var(--fg);
+    padding: 1.25rem;
+    width: min(420px, 90vw);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+dialog.modal::backdrop {
+    background: rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(2px);
+}
+.kbd {
+    font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+    font-size: 0.78rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 0.35rem;
+    background: var(--bg-2);
+    border: 1px solid var(--border);
+}
+.shortcut-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.25rem 0;
+    font-size: 0.85rem;
+}
+
+.flex {
+    display: flex;
+}
+.flex-col {
+    flex-direction: column;
+}
+.items-center {
+    align-items: center;
+}
+.justify-between {
+    justify-content: space-between;
+}
+.gap-1 {
+    gap: 0.5rem;
+}
+.gap-2 {
+    gap: 0.85rem;
+}
+.flex-1 {
+    flex: 1;
+    min-width: 0;
+}
+.truncate {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.muted {
+    color: var(--fg-muted);
+}
+.text-sm {
+    font-size: 0.85rem;
+}
+.text-xs {
+    font-size: 0.78rem;
+}
+.font-semibold {
+    font-weight: 600;
+}
+.mono {
+    font-variant-numeric: tabular-nums;
+}
+
+/* ===========================================================================
+ * Card + carousel system (XD-inspired "Top Music" / "Recommended" rows).
+ * Cover art uses YouTube thumbnails; colors stay matugen-driven.
+ * ======================================================================== */
+
+.section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+.section__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.section__title {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+.section__nav {
+    display: flex;
+    gap: 0.4rem;
+}
+
+/* Horizontal scroller of cover cards. */
+.carousel {
+    display: flex;
+    gap: 1rem;
+    overflow-x: auto;
+    scroll-behavior: smooth;
+    padding-bottom: 0.5rem;
+    scrollbar-width: thin;
+}
+.carousel::-webkit-scrollbar {
+    height: 8px;
+}
+
+/* A cover card: rounded album-art tile + title/subtitle below. */
+.cover-card {
+    flex: 0 0 auto;
+    width: 190px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    cursor: pointer;
+    background: none;
+    text-align: left;
+    padding: 0;
+}
+.cover-card__art {
+    position: relative;
+    width: 190px;
+    height: 190px;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    background: linear-gradient(135deg, var(--bg-3), var(--bg-elev));
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.cover-card__art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 0.25s ease;
+}
+.cover-card:hover .cover-card__art img {
+    transform: scale(1.05);
+}
+/* Hover play overlay (bottom-right circular button, like the XD hero). */
+.cover-card__play {
+    position: absolute;
+    right: 0.6rem;
+    bottom: 0.6rem;
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    background: var(--primary);
+    color: var(--primary-fg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transform: translateY(6px);
+    transition:
+        opacity 0.2s ease,
+        transform 0.2s ease;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+.cover-card:hover .cover-card__play,
+.cover-card:focus-visible .cover-card__play {
+    opacity: 1;
+    transform: translateY(0);
+}
+.cover-card__badge {
+    position: absolute;
+    left: 0.6rem;
+    top: 0.6rem;
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    backdrop-filter: blur(4px);
+}
+.cover-card__title {
+    margin: 0;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.cover-card__sub {
+    margin: 0;
+    color: var(--fg-muted);
+    font-size: 0.8rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* Placeholder cover (no thumbnail): centered glyph on a gradient. */
+.cover-card__placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fg-faint);
+}
+
+/* Responsive thumbnail grid (Search grid view). */
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 1rem;
+    overflow-y: auto;
+    flex: 1;
+    min-height: 0;
+    align-content: start;
+    padding-bottom: 0.5rem;
+}
+.grid-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    background: none;
+    text-align: left;
+    padding: 0;
+    cursor: pointer;
+}
+.grid-card__art {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    background: linear-gradient(135deg, var(--bg-3), var(--bg-elev));
+}
+.grid-card__art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 0.25s ease;
+}
+.grid-card:hover .grid-card__art img {
+    transform: scale(1.05);
+}
+.grid-card__placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fg-faint);
+}
+/* Hover action buttons over the art (play + add). */
+.grid-card__actions {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.35));
+    opacity: 0;
+    transition: opacity 0.18s ease;
+}
+.grid-card:hover .grid-card__actions,
+.grid-card:focus-within .grid-card__actions {
+    opacity: 1;
+}
+.grid-card__dur {
+    position: absolute;
+    right: 0.45rem;
+    bottom: 0.45rem;
+    background: rgba(0, 0, 0, 0.7);
+    color: #fff;
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.05rem 0.4rem;
+    border-radius: 0.35rem;
+}
+.grid-card__title {
+    margin: 0;
+    font-weight: 600;
+    font-size: 0.85rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.grid-card__sub {
+    margin: 0;
+    color: var(--fg-muted);
+    font-size: 0.75rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* View-mode toggle (list / grid segmented control). */
+.viewtoggle {
+    display: inline-flex;
+    gap: 0.15rem;
+    background: var(--bg-3);
+    border-radius: var(--radius);
+    padding: 0.15rem;
+}
+.viewtoggle button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 28px;
+    border-radius: calc(var(--radius) - 0.15rem);
+    color: var(--fg-muted);
+}
+.viewtoggle button[aria-pressed="true"] {
+    background: var(--primary);
+    color: var(--primary-fg);
+}
+
+/* Small round thumbnail used in track rows (XD "Popular" list). */
+.thumb-sm {
+    width: 44px;
+    height: 44px;
+    border-radius: 0.6rem;
+    object-fit: cover;
+    background: var(--bg-3);
+    flex-shrink: 0;
+}
+.thumb-sm--round {
+    border-radius: 999px;
+}
+
+/* The "now playing" highlighted row (pill with shadow), XD-style. */
+.row--active {
+    background: var(--bg-elev);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+
+/* Now-playing thumbnail in the player bar. */
+.player__art {
+    width: 52px;
+    height: 52px;
+    border-radius: 999px;
+    object-fit: cover;
+    background: var(--bg-3);
+    flex-shrink: 0;
+}
+
+/* Music-video surface (design hook — playback wiring is a future feature). */
+/* While video mode is active the embed is the player — dim + disable the audio
+ * transport and seek so the user can't accidentally resume rodio (double audio).
+ * The video toggle + volume stay live. */
+.player--video .player__transport,
+.player--video .player__seek {
+    opacity: 0.4;
+    pointer-events: none;
+}
+/* Volume slider is meaningless during video (engine paused; embed has its own
+ * volume) — dim + disable it. */
+.player__volume--disabled {
+    opacity: 0.4;
+    pointer-events: none;
+}
+
+/* Embedded YouTube video stage (shown when video mode is on). */
+.video-stage {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    /* Sit flush above the queue panel's content below it. */
+    margin-bottom: 0.9rem;
+}
+.video-stage__frame {
+    position: relative;
+    width: 100%;
+    /* Fill the available content width (grows with the window), with a generous
+     * cap so it stays sane on ultrawide monitors; centered. */
+    max-width: 1600px;
+    margin: 0 auto;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    background: #000;
+    border: 1px solid var(--border);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+.video-stage__iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+.video-stage__close {
+    align-self: flex-end;
+}
