@@ -16,6 +16,7 @@
 use serde::Serialize;
 
 use crate::state::AppState;
+use crusty_core::config::is_allowed_youtube_url;
 use crusty_core::Track;
 use crusty_yt::VideoInfo;
 
@@ -29,29 +30,36 @@ pub struct QueueDto {
 }
 
 /// Convert a search result into a queue [`Track`]. Mirrors the TUI's mapping;
-/// `local_file` starts `None` (filled in once downloaded).
-fn video_to_track(v: VideoInfo) -> Track {
-    Track::new(v.id, v.title, v.duration, v.uploader, v.url)
+/// `local_file` starts `None` (filled in once downloaded). Rejects URLs the
+/// player could never fetch (the same allow-list the play path enforces), so an
+/// unplayable item is refused at enqueue time instead of failing at play time.
+fn video_to_track(v: VideoInfo) -> Result<Track, String> {
+    if !is_allowed_youtube_url(&v.url) {
+        return Err(format!("Not a YouTube URL: {}", v.url));
+    }
+    Ok(Track::new(v.id, v.title, v.duration, v.uploader, v.url))
 }
 
 /// Add a search result to the end of the queue. Returns `true` if it was added,
 /// `false` if it was a duplicate (already queued / currently playing).
 #[tauri::command]
-pub fn enqueue(state: tauri::State<'_, AppState>, video: VideoInfo) -> bool {
-    let track = video_to_track(video);
-    state.with_playback(|pb| pb.enqueue(track))
+pub fn enqueue(state: tauri::State<'_, AppState>, video: VideoInfo) -> Result<bool, String> {
+    let track = video_to_track(video)?;
+    Ok(state.with_playback(|pb| pb.enqueue(track)))
 }
 
 /// Add many search results to the queue, preserving order and skipping
 /// duplicates. Returns the number of tracks actually added.
 #[tauri::command]
-pub fn enqueue_many(state: tauri::State<'_, AppState>, videos: Vec<VideoInfo>) -> usize {
-    state.with_playback(|pb| {
-        // Consume each VideoInfo by value (no clone) and count the additions.
-        videos
-            .into_iter()
-            .fold(0usize, |n, v| n + usize::from(pb.enqueue(video_to_track(v))))
-    })
+pub fn enqueue_many(
+    state: tauri::State<'_, AppState>,
+    videos: Vec<VideoInfo>,
+) -> Result<usize, String> {
+    let tracks = videos
+        .into_iter()
+        .map(video_to_track)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(state.with_playback(|pb| pb.enqueue_tracks(tracks)))
 }
 
 /// Remove the upcoming queue track at `index`. Returns `true` if a track was
@@ -111,7 +119,7 @@ pub fn set_music_only(state: tauri::State<'_, AppState>, on: bool) {
 /// Play a search result immediately, clearing the upcoming queue ("play now").
 #[tauri::command]
 pub async fn play_now(state: tauri::State<'_, AppState>, video: VideoInfo) -> Result<(), String> {
-    let track = video_to_track(video);
+    let track = video_to_track(video)?;
     state.with_playback(|pb| pb.play_now(track));
     Ok(())
 }
@@ -147,9 +155,6 @@ pub async fn play_previous(state: tauri::State<'_, AppState>) -> Result<(), Stri
 /// Play the queued track at `index`, making it current (drops everything up to
 /// and including it).
 #[tauri::command]
-pub async fn play_track_at(
-    state: tauri::State<'_, AppState>,
-    index: usize,
-) -> Result<(), String> {
+pub async fn play_track_at(state: tauri::State<'_, AppState>, index: usize) -> Result<(), String> {
     state.with_playback(|pb| pb.play_track_at_index(index))
 }

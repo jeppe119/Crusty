@@ -18,16 +18,23 @@
 
 use std::sync::Mutex;
 
-use crusty_core::{
-    AudioEngine, DownloadManager, EngineController, PersistenceService, Queue,
-};
+use crusty_core::{AudioEngine, DownloadManager, EngineController, PersistenceService, Queue};
 use crusty_yt::BrowserAuth;
+use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::playback::{CookieConfig, PlaybackController, PlaybackStatus, StatusSink};
 
 /// Event name carrying background-origin [`PlaybackStatus`] messages to the UI.
 pub const PLAYBACK_STATUS_EVENT: &str = "playback-status";
+
+/// Emit a Tauri event, logging (not propagating) failures. UI events are
+/// advisory, but a failing emit must at least be visible in the log.
+pub fn emit_logged<S: Serialize + Clone>(app: &AppHandle, event: &str, payload: S) {
+    if let Err(e) = app.emit(event, payload) {
+        tracing::warn!("emit `{event}` failed: {e}");
+    }
+}
 
 /// Concrete controller used in production: the real engine, the real download
 /// manager, and a Tauri-event-emitting status sink.
@@ -58,7 +65,7 @@ impl StatusSink for AppStatusSink {
             PlaybackStatus::DownloadStarted(title) => ("downloading", title),
             PlaybackStatus::DownloadFinished => ("download-finished", String::new()),
         };
-        let _ = self.app.emit(PLAYBACK_STATUS_EVENT, (kind, message));
+        emit_logged(&self.app, PLAYBACK_STATUS_EVENT, (kind, message));
     }
 }
 
@@ -130,9 +137,13 @@ impl AppState {
     /// Run `f` with exclusive access to the playback controller.
     ///
     /// A poisoned lock is recovered (`into_inner`) rather than propagated: a
-    /// panic in one controller call must not wedge every later command.
+    /// panic in one controller call must not wedge every later command. The
+    /// recovery is logged so the originating panic isn't silently absorbed.
     pub fn with_playback<R>(&self, f: impl FnOnce(&mut RealController) -> R) -> R {
-        let mut guard = self.playback.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.playback.lock().unwrap_or_else(|e| {
+            tracing::warn!("playback controller mutex poisoned; recovering");
+            e.into_inner()
+        });
         f(&mut guard)
     }
 

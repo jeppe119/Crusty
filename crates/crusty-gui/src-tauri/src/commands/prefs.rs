@@ -17,12 +17,9 @@ pub struct Prefs {
     /// Whether the OS/Tauri window title bar (decorations) is shown.
     #[serde(default = "default_true")]
     pub decorations: bool,
-    /// DaisyUI/CSS theme name (or "matugen" for the wallpaper-derived theme).
+    /// CSS theme name (or "matugen" for the wallpaper-derived theme).
     #[serde(default = "default_theme")]
     pub theme: String,
-    /// In-app sidebar logo choice: "mascot" (the crab) or "c" (the mechanical C).
-    #[serde(default = "default_logo")]
-    pub logo: String,
 }
 
 fn default_true() -> bool {
@@ -31,16 +28,12 @@ fn default_true() -> bool {
 fn default_theme() -> String {
     "matugen".to_string()
 }
-fn default_logo() -> String {
-    "mascot".to_string()
-}
 
 impl Default for Prefs {
     fn default() -> Self {
         Self {
             decorations: true,
             theme: default_theme(),
-            logo: default_logo(),
         }
     }
 }
@@ -97,11 +90,43 @@ pub fn set_theme(theme: String) -> Result<(), String> {
     save_prefs(&prefs)
 }
 
-/// Persist the chosen in-app logo ("mascot" or "c"). The frontend swaps the
-/// sidebar image source.
+/// How long to wait for the shell to rewrite `theme.css` after `templates-apply`.
+const REGENERATE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Ask the desktop shell to re-render its theme templates (Crusty's included)
+/// from the current wallpaper palette, then wait briefly for `theme.css` to be
+/// rewritten so the caller can re-read it. Noctalia only — other setups
+/// regenerate through their own matugen hook (see SETUP.md). Crusty never
+/// generates colours itself.
 #[tauri::command]
-pub fn set_logo(logo: String) -> Result<(), String> {
-    let mut prefs = load_prefs();
-    prefs.logo = logo;
-    save_prefs(&prefs)
+pub async fn regenerate_theme() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let theme_css = crusty_core::PersistenceService::new()
+            .map_err(|e| e.to_string())?
+            .config_dir()
+            .join("theme.css");
+        let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let before = mtime(&theme_css);
+
+        let out = std::process::Command::new("noctalia")
+            .args(["msg", "templates-apply"])
+            .output()
+            .map_err(|e| format!("noctalia not available ({e}); theme.css left as is"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("noctalia templates-apply failed: {}", err.trim()));
+        }
+
+        // `msg` returns once dispatched; the render lands a moment later.
+        let deadline = std::time::Instant::now() + REGENERATE_WAIT;
+        while mtime(&theme_css) == before && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!("regenerate_theme task failed: {e}");
+        "Background task failed; see the log for details".to_string()
+    })?
 }

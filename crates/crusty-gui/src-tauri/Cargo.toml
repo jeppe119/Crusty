@@ -25,9 +25,12 @@ tauri-plugin-fs = { version = "2", features = ["watch"] }
 crusty-core = { path = "../../crusty-core", features = ["mpris"] }
 crusty-yt = { path = "../../crusty-yt" }
 
-tokio = { version = "1.35", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1.35", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# Same logging stack as crusty-tui (already compiled in this workspace).
+tracing = "0.1"
+tracing-subscriber = "0.3"
 
 [features]
 # Opt-in: integration tests that require a real audio output device. Off by

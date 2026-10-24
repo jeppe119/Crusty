@@ -16,10 +16,10 @@ mod state;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 
 use crate::dto::{AudioEventDto, SnapshotDto};
-use crate::state::AppState;
+use crate::state::{emit_logged, AppState};
 
 /// Event name carrying the latest [`SnapshotDto`] to the frontend.
 const SNAPSHOT_EVENT: &str = "snapshot";
@@ -41,6 +41,16 @@ const TRAY_QUIT: &str = "quit";
 /// missing webkit2gtk system dependency). This is the top-level entry point, so a
 /// panic here is the correct "cannot start" behaviour.
 pub fn run() {
+    // Same stack as crusty-tui. Debug builds log DEBUG, release INFO, to stderr.
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(if cfg!(debug_assertions) {
+            tracing::Level::DEBUG
+        } else {
+            tracing::Level::INFO
+        })
+        .with_writer(std::io::stderr)
+        .try_init();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
@@ -80,7 +90,7 @@ pub fn run() {
             commands::prefs::get_prefs,
             commands::prefs::set_decorations,
             commands::prefs::set_theme,
-            commands::prefs::set_logo,
+            commands::prefs::regenerate_theme,
             commands::auth::list_accounts,
             commands::auth::current_account,
             commands::auth::select_account,
@@ -90,9 +100,10 @@ pub fn run() {
             // Build state inside setup() — the controller's status sink needs an
             // AppHandle. Manage it BEFORE spawning any task that resolves
             // `app.state::<AppState>()`.
-            let state = AppState::build(app.handle()).map_err(|e| -> Box<dyn std::error::Error> {
-                format!("failed to build app state: {e}").into()
-            })?;
+            let state =
+                AppState::build(app.handle()).map_err(|e| -> Box<dyn std::error::Error> {
+                    format!("failed to build app state: {e}").into()
+                })?;
             app.manage(state);
 
             // Apply the saved window-decorations preference (tiling-WM users may
@@ -137,6 +148,7 @@ pub fn run() {
 
             setup_tray(app.handle())?;
             spawn_mpris(app.handle());
+            spawn_signal_handler(app.handle());
 
             Ok(())
         })
@@ -199,7 +211,7 @@ fn spawn_mpris(app: &tauri::AppHandle) {
     // The D-Bus server (can_raise = true: a GUI can raise its window).
     tauri::async_runtime::spawn(async move {
         if let Err(e) = serve_mpris(controller, action_tx, true).await {
-            eprintln!("[crusty] MPRIS unavailable (no session bus?): {e}");
+            tracing::warn!("MPRIS unavailable (no session bus?): {e}");
         }
     });
 
@@ -225,8 +237,7 @@ fn spawn_mpris(app: &tauri::AppHandle) {
                     // calls have thread affinity on Linux. (This task runs on a
                     // tokio thread; the tray "Show" path is already main-thread.)
                     let app_for_closure = app.clone();
-                    let _ = app
-                        .run_on_main_thread(move || show_main_window(&app_for_closure));
+                    let _ = app.run_on_main_thread(move || show_main_window(&app_for_closure));
                 }
             }
         }
@@ -244,6 +255,32 @@ fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
     }
 }
 
+/// Save state on SIGTERM/SIGINT (session logout, `kill`, Ctrl-C in dev). Routes
+/// through `app.exit` so the normal `RunEvent::Exit` → [`save_on_exit`] path runs.
+#[cfg(unix)]
+fn spawn_signal_handler(app: &tauri::AppHandle) {
+    use tokio::signal::unix::{signal, SignalKind};
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let (Ok(mut term), Ok(mut int)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) else {
+            tracing::warn!("signal handler unavailable; state saves only on tray Quit");
+            return;
+        };
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
+        tracing::info!("termination signal received, saving state");
+        app.exit(0);
+    });
+}
+
+#[cfg(not(unix))]
+fn spawn_signal_handler(_app: &tauri::AppHandle) {}
+
 /// Persist the session + abort downloads on app exit. Mirrors the TUI's quit
 /// handler; runs once, synchronously, at `RunEvent::Exit`.
 fn save_on_exit(app: &tauri::AppHandle) {
@@ -253,7 +290,7 @@ fn save_on_exit(app: &tauri::AppHandle) {
     state.abort_downloads();
     let errors = state.with_playback(|pb| pb.save_state());
     for e in errors {
-        eprintln!("[crusty] failed to save on exit: {e}");
+        tracing::error!("failed to save on exit: {e}");
     }
 }
 
@@ -265,15 +302,13 @@ fn spawn_engine_bridges(app: &tauri::AppHandle) {
     let mut event_rx = state.engine().subscribe_events();
 
     // Snapshot stream: emit the latest coalesced snapshot whenever it changes.
+    // No initial emit: the webview isn't listening yet at setup time, and the
+    // frontend primes itself with `get_snapshot` once its listeners are up.
     let snap_app = app.clone();
     tauri::async_runtime::spawn(async move {
-        // Emit the initial value so the UI paints immediately.
-        let initial = SnapshotDto::from(&*snapshot_rx.borrow_and_update());
-        let _ = snap_app.emit(SNAPSHOT_EVENT, initial);
-
         while snapshot_rx.changed().await.is_ok() {
             let dto = SnapshotDto::from(&*snapshot_rx.borrow_and_update());
-            let _ = snap_app.emit(SNAPSHOT_EVENT, dto);
+            emit_logged(&snap_app, SNAPSHOT_EVENT, dto);
         }
     });
 
@@ -288,7 +323,7 @@ fn spawn_engine_bridges(app: &tauri::AppHandle) {
         loop {
             match event_rx.recv().await {
                 Ok(event) => {
-                    let _ = evt_app.emit(AUDIO_EVENT, AudioEventDto::from(&event));
+                    emit_logged(&evt_app, AUDIO_EVENT, AudioEventDto::from(&event));
                     if matches!(event, AudioEvent::TrackEnded) {
                         evt_app
                             .state::<AppState>()
@@ -308,10 +343,22 @@ fn spawn_engine_bridges(app: &tauri::AppHandle) {
 /// download (play the pending track / surface a failure / re-spawn a retry) and
 /// to hand back a cache snapshot if the cache changed. The snapshot is written
 /// to disk **outside** the controller lock so no file I/O happens while held.
+///
+/// The poller is not stopped on exit: `save_on_exit` runs at `RunEvent::Exit`
+/// and the process ends right after, so a last 100ms tick is harmless.
 fn spawn_download_poller(app: &tauri::AppHandle) {
     let poll_app = app.clone();
     tauri::async_runtime::spawn(async move {
         let interval = std::time::Duration::from_millis(POLL_INTERVAL_MS);
+        // One service for the task's lifetime (construction only resolves the
+        // config dir). `None` disables cache persistence but never the poll.
+        let persistence = match crusty_core::PersistenceService::new() {
+            Ok(svc) => Some(std::sync::Arc::new(svc)),
+            Err(e) => {
+                tracing::error!("download cache persistence disabled: {e}");
+                None
+            }
+        };
         loop {
             tokio::time::sleep(interval).await;
 
@@ -321,10 +368,11 @@ fn spawn_download_poller(app: &tauri::AppHandle) {
             });
 
             // Persist outside the lock (best-effort; cache is a warm-start hint).
-            if let Some(cache) = snapshot {
+            // Awaited on purpose: sequential writes keep the newest snapshot last.
+            if let (Some(cache), Some(svc)) = (snapshot, persistence.clone()) {
                 let _ = tauri::async_runtime::spawn_blocking(move || {
-                    if let Ok(svc) = crusty_core::PersistenceService::new() {
-                        let _ = svc.save_download_cache(&cache);
+                    if let Err(e) = svc.save_download_cache(&cache) {
+                        tracing::warn!("download cache save failed: {e}");
                     }
                 })
                 .await;

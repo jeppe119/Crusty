@@ -54,7 +54,7 @@ pub fn persist_volume(state: State<'_, AppState>, volume: u32) {
     // Persist on slider-drag *end* (not per tick), so the atomic fsync write is
     // infrequent and the controller lock is held only briefly.
     if let Err(e) = state.with_playback(|pb| pb.persist_volume(volume)) {
-        eprintln!("[crusty] {e}");
+        tracing::warn!("persist volume failed: {e}");
     }
 }
 

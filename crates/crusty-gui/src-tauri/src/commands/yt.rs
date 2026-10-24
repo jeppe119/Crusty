@@ -87,13 +87,15 @@ pub async fn enqueue_playlist_url(
 }
 
 /// Run a blocking closure on the runtime's blocking pool and flatten the join
-/// error into the command's `Result<T, String>`.
+/// error into the command's `Result<T, String>`. The raw `JoinError` (panic
+/// payload text) is logged, not shown to the user.
 async fn run_blocking<T, F>(f: F) -> Result<T, String>
 where
     F: FnOnce() -> Result<T, String> + Send + 'static,
     T: Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| format!("background task failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| {
+        tracing::error!("background task failed: {e}");
+        "Background task failed; see the log for details".to_string()
+    })?
 }

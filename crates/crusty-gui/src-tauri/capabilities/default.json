@@ -17,11 +17,11 @@
     },
     {
       "identifier": "fs:allow-watch",
-      "allow": [{ "path": "$CONFIG/crusty/theme.css" }]
+      "allow": [{ "path": "$CONFIG/crusty" }, { "path": "$CONFIG/crusty/theme.css" }]
     },
     {
       "identifier": "fs:allow-unwatch",
-      "allow": [{ "path": "$CONFIG/crusty/theme.css" }]
+      "allow": [{ "path": "$CONFIG/crusty" }, { "path": "$CONFIG/crusty/theme.css" }]
     }
   ]
 }

@@ -508,9 +508,10 @@ impl<P: Player, D: Downloads, S: StatusSink> PlaybackController<P, D, S> {
         }
     }
 
-    /// Production poll wrapper: pull one completed download (if any) and route it.
+    /// Production poll wrapper: drain every completed download and route each.
+    /// (`poll_completion` is a non-blocking `try_recv`, so this cannot spin.)
     pub fn poll_downloads(&mut self) {
-        if let Some((video_id, result)) = self.downloads.poll_completion() {
+        while let Some((video_id, result)) = self.downloads.poll_completion() {
             self.handle_download_completion(video_id, result);
         }
     }
