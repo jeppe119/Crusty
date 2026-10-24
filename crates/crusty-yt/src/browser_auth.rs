@@ -25,6 +25,8 @@ pub struct BrowserAuth {
 /// Safe because we pass via `.arg()`, not shell interpolation.
 fn is_safe_profile_name(name: &str) -> bool {
     !name.is_empty()
+        && name != "."
+        && name != ".."
         && name.chars().all(|c| {
             c.is_alphanumeric()
                 || c == '-'

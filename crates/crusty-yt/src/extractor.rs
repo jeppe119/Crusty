@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 use std::process::Command;
 
+use crate::feed::sanitize_text;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoInfo {
     pub id: String,
@@ -92,9 +94,9 @@ impl YouTubeExtractor {
 
                 results.push(VideoInfo {
                     id: video_id,
-                    title: json["title"].as_str().unwrap_or("Unknown").to_string(),
+                    title: sanitize_text(json["title"].as_str().unwrap_or("Unknown")),
                     duration: json["duration"].as_u64().unwrap_or(0),
-                    uploader: json["uploader"].as_str().unwrap_or("Unknown").to_string(),
+                    uploader: sanitize_text(json["uploader"].as_str().unwrap_or("Unknown")),
                     thumbnail: json["thumbnail"].as_str().map(|s| s.to_string()),
                     url: placeholder_url,
                 });

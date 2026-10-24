@@ -348,9 +348,11 @@ fn fetch_audio_url_blocking(
         .map_err(|e| format!("Failed to run yt-dlp: {}. Is yt-dlp installed?", e))?;
 
     if !output.status.success() {
-        let error = String::from_utf8_lossy(&output.stderr);
-        let snippet: String = error.chars().take(200).collect();
-        return Err(format!("yt-dlp download failed: {}", snippet));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "yt-dlp download failed: {}",
+            yt_dlp_error_line(&stderr)
+        ));
     }
 
     // Find the downloaded file (yt-dlp replaces %(ext)s with actual extension)
@@ -403,4 +405,41 @@ fn fetch_audio_url_blocking(
     }
 
     Ok(canonical.to_string_lossy().to_string())
+}
+
+/// The most useful line of yt-dlp's stderr for a user-facing message: the last
+/// `ERROR:` line (warnings come first, the cause last), else the last non-empty
+/// line. Capped at 200 chars.
+fn yt_dlp_error_line(stderr: &str) -> String {
+    let lines = || {
+        stderr
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .rev()
+    };
+    lines()
+        .find(|l| l.starts_with("ERROR:"))
+        .or_else(|| lines().next())
+        .unwrap_or("(no output)")
+        .chars()
+        .take(200)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::yt_dlp_error_line;
+
+    #[test]
+    fn error_line_prefers_last_error_over_warnings() {
+        let stderr = "WARNING: cookies thing\nERROR: [youtube] abc: Sign in to confirm\n";
+        assert_eq!(
+            yt_dlp_error_line(stderr),
+            "ERROR: [youtube] abc: Sign in to confirm"
+        );
+        assert_eq!(yt_dlp_error_line("just one line\n\n"), "just one line");
+        assert_eq!(yt_dlp_error_line(""), "(no output)");
+        assert_eq!(yt_dlp_error_line(&"x".repeat(500)).len(), 200);
+    }
 }

@@ -58,12 +58,10 @@ pub fn fetch_playlist_tracks(
 
             let title = json["title"].as_str().unwrap_or("Unknown").to_string();
             // yt-dlp emits `duration` as a JSON float (e.g. 241.0) in flat-playlist
-            // mode, so `as_u64()` returns None and we'd lose it. Read as f64 and
-            // round to whole seconds (falling back to an integer form just in case).
+            // mode. `as_f64` also accepts integers, so one read covers both.
             let duration = json["duration"]
                 .as_f64()
                 .map(|d| d.round() as u64)
-                .or_else(|| json["duration"].as_u64())
                 .unwrap_or(0);
             // `uploader`/`channel` are usually absent in flat mode; fall back to
             // the playlist's channel field, else leave empty (the UI hides empty
@@ -85,9 +83,7 @@ pub fn fetch_playlist_tracks(
 }
 
 /// Fetch My Mix playlists from YouTube Music home page.
-pub fn fetch_my_mix(
-    cookie_config: Option<(bool, String)>,
-) -> Result<Vec<MixPlaylist>, String> {
+pub fn fetch_my_mix(cookie_config: Option<(bool, String)>) -> Result<Vec<MixPlaylist>, String> {
     let mut cmd = Command::new("yt-dlp");
     cmd.arg("--flat-playlist")
         .arg("--dump-json")
