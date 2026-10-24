@@ -11,9 +11,29 @@ pub use auth::AuthStore;
 pub use feed::FeedStore;
 pub use player::PlayerStore;
 pub use queue::QueueStore;
-pub use settings::{logo_src, SettingsStore, LOGOS, THEMES};
+pub use settings::{SettingsStore, THEMES};
+
+use std::time::Duration;
 
 use leptos::prelude::*;
+
+/// How long a transient notice stays up before auto-dismissing.
+const NOTICE_TTL: Duration = Duration::from_secs(5);
+
+/// Show a transient notice and auto-dismiss it, unless a newer notice has
+/// replaced it in the meantime.
+pub fn flash(notice: RwSignal<Option<String>>, msg: String) {
+    let mine = msg.clone();
+    notice.set(Some(msg));
+    set_timeout(
+        move || {
+            if notice.with_untracked(|n| n.as_deref() == Some(mine.as_str())) {
+                notice.set(None);
+            }
+        },
+        NOTICE_TTL,
+    );
+}
 
 /// All app stores, bundled for a single context provide/expect. `Copy` so it can
 /// be pulled into any closure or child component cheaply.

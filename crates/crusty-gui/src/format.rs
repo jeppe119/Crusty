@@ -6,7 +6,10 @@
 #[must_use]
 pub fn is_valid_video_id(video_id: &str) -> bool {
     let id = video_id.trim();
-    id.len() == 11 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    id.len() == 11
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// Build a YouTube thumbnail URL from a video id.
@@ -78,6 +81,24 @@ pub fn format_duration(total_seconds: f64) -> String {
         format!("{hours}:{minutes:02}:{seconds:02}")
     } else {
         format!("{minutes}:{seconds:02}")
+    }
+}
+
+/// Eyebrow for the queue hero. "Now playing"/"Paused" only when the engine's
+/// loaded title is the queue's current track; otherwise the engine is on
+/// something else (e.g. a resumed track) and the current track is merely next.
+#[must_use]
+pub fn hero_label(
+    playing: bool,
+    paused: bool,
+    engine_title: &str,
+    current_title: Option<&str>,
+) -> &'static str {
+    let same_track = current_title.is_some_and(|t| t == engine_title);
+    match (same_track, playing, paused) {
+        (true, true, _) => "Now playing",
+        (true, false, true) => "Paused",
+        _ => "Up next",
     }
 }
 
@@ -166,5 +187,15 @@ mod tests {
         // "Unknown" is treated as no-uploader.
         assert_eq!(track_subtitle("Unknown", 0), "");
         assert_eq!(track_subtitle("unknown", 195), "3:15");
+    }
+
+    #[test]
+    fn hero_label_requires_matching_title() {
+        assert_eq!(hero_label(true, false, "A", Some("A")), "Now playing");
+        assert_eq!(hero_label(false, true, "A", Some("A")), "Paused");
+        // Engine is on a different track: this one is only up next.
+        assert_eq!(hero_label(true, false, "A", Some("B")), "Up next");
+        assert_eq!(hero_label(false, false, "A", Some("A")), "Up next");
+        assert_eq!(hero_label(true, false, "A", None), "Up next");
     }
 }

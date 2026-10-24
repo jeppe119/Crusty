@@ -59,6 +59,8 @@ pub struct KeyState {
     pub video_active: bool,
     /// There is a previous tab to return to (Esc "go back" is meaningful).
     pub can_go_back: bool,
+    /// A sidebar dropdown (Settings / Account) is open (Esc closes it first).
+    pub menu_open: bool,
 }
 
 /// The action the page should perform in response to a key. Intentionally a
@@ -78,6 +80,8 @@ pub enum KeyAction {
     CloseHelp,
     /// Close the Library playlist-detail view (Esc while it is open).
     ClosePlaylistDetail,
+    /// Close whichever sidebar dropdown is open (Esc while one is open).
+    CloseMenu,
     GoBack,
 }
 
@@ -93,11 +97,14 @@ impl KeyAction {
 #[must_use]
 pub fn resolve_key(e: &KeyLike, state: KeyState) -> KeyAction {
     // Escape works everywhere. Inside a text field, let the browser keep its
-    // native Escape (clear/blur). Otherwise: close help, then the playlist
-    // detail, then fall back to "go back" between tabs.
+    // native Escape (clear/blur). Otherwise: close an open dropdown, then help,
+    // then the playlist detail, then fall back to "go back" between tabs.
     if e.key == "Escape" {
         if e.target == Target::Editable {
             return KeyAction::None;
+        }
+        if state.menu_open {
+            return KeyAction::CloseMenu;
         }
         if state.help_open {
             return KeyAction::CloseHelp;
@@ -185,6 +192,7 @@ mod tests {
         detail_open: false,
         video_active: false,
         can_go_back: true,
+        menu_open: false,
     };
 
     #[test]
@@ -267,6 +275,14 @@ mod tests {
     #[test]
     fn unmapped_key_is_none() {
         assert_eq!(resolve_key(&key("x", Target::Other), NEUTRAL), KeyAction::None);
+    }
+
+    #[test]
+    fn escape_closes_menu_before_anything() {
+        let state = KeyState { menu_open: true, help_open: true, ..NEUTRAL };
+        assert_eq!(resolve_key(&key("Escape", Target::Other), state), KeyAction::CloseMenu);
+        // Even with focus on the trigger button.
+        assert_eq!(resolve_key(&key("Escape", Target::Interactive), state), KeyAction::CloseMenu);
     }
 
     #[test]

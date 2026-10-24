@@ -2,6 +2,8 @@
 //! of cover cards (XD-inspired). Clicking a card opens a detail view listing the
 //! playlist's tracks; album art uses YouTube thumbnails.
 
+use std::time::Duration;
+
 use leptos::prelude::*;
 use lucide_leptos::{ArrowLeft, ListMusic, ListPlus, Music, Play, Plus, RefreshCw};
 
@@ -42,6 +44,13 @@ fn LibraryGrid() -> impl IntoView {
         feed.init();
     });
 
+    // Tick once a minute so "Updated Xm ago" stays honest while the tab is open.
+    let now = RwSignal::new(now_secs());
+    if let Ok(tick) = set_interval_with_handle(move || now.set(now_secs()), Duration::from_secs(60))
+    {
+        on_cleanup(move || tick.clear());
+    }
+
     view! {
         // The page title ("Your Library") is already rendered by the top header
         // bar, so we don't repeat it here — just keep the Updated/Refresh controls
@@ -55,7 +64,7 @@ fn LibraryGrid() -> impl IntoView {
                         .then(|| {
                             view! {
                                 <span class="muted text-xs">
-                                    "Updated " {time_ago(ts, now_secs())}
+                                    "Updated " {time_ago(ts, now.get())}
                                 </span>
                             }
                         })
@@ -95,7 +104,7 @@ fn LibraryGrid() -> impl IntoView {
                 view! { <p class="empty">"No playlists loaded. Hit Refresh."</p> }.into_any()
             } else {
                 view! {
-                    <div style="overflow-y:auto;display:flex;flex-direction:column;gap:1.5rem;padding-bottom:0.5rem">
+                    <div class="library-scroll">
                         <MixCarousel />
                         <SectionCarousels />
                     </div>
@@ -260,8 +269,7 @@ fn PlaylistDetail() -> impl IntoView {
                 class="btn btn--sm btn--ghost"
                 on:click=move |_| {
                     if let Some(p) = feed.open.get() {
-                        feed.add_playlist_to_queue(p.url.clone());
-                        queue.refresh();
+                        feed.add_playlist_to_queue(p.url.clone(), queue);
                     }
                 }
             >
@@ -270,7 +278,7 @@ fn PlaylistDetail() -> impl IntoView {
             </button>
         </div>
 
-        <h2 class="section__title" style="margin:0.25rem 0 0.5rem">
+        <h2 class="section__title playlist-detail__title">
             {move || feed.open.get().map(|p| p.title).unwrap_or_default()}
         </h2>
 
@@ -304,7 +312,7 @@ fn PlaylistDetail() -> impl IntoView {
                                                 }
                                                 None => {
                                                     view! {
-                                                        <div class="thumb-sm" style="display:flex;align-items:center;justify-content:center">
+                                                        <div class="thumb-sm thumb-sm--ph">
                                                             <Music attr:width="16" attr:height="16" />
                                                         </div>
                                                     }

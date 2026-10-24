@@ -5,6 +5,7 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use super::{flash, QueueStore};
 use crate::tauri;
 use crate::types::{CachedFeed, FeedSection, FeedTrack, MixPlaylist, Track, VideoInfo};
 
@@ -68,7 +69,9 @@ impl FeedStore {
         }
         self.cache_loaded.set(true);
         spawn_local(async move {
-            if let Ok(Some(cache)) = tauri::invoke_no_args::<Option<CachedFeed>>("load_feed_cache").await {
+            if let Ok(Some(cache)) =
+                tauri::invoke_no_args::<Option<CachedFeed>>("load_feed_cache").await
+            {
                 self.sections.set(cache.sections);
                 self.mixes.set(cache.mixes);
                 self.fetched_at.set(cache.fetched_at);
@@ -165,28 +168,38 @@ impl FeedStore {
         });
     }
 
-    /// Resolve a playlist URL into queue tracks and add them all to the queue.
-    pub fn add_playlist_to_queue(self, url: String) {
+    /// Resolve a playlist URL into queue tracks and add them all to the queue,
+    /// then refresh `queue` so the Queue tab reflects the additions.
+    pub fn add_playlist_to_queue(self, url: String, queue: QueueStore) {
         self.error.set(None);
         spawn_local(async move {
-            match tauri::invoke::<_, Vec<Track>>(
+            let tracks = match tauri::invoke::<_, Vec<Track>>(
                 "get_playlist_as_tracks",
                 &serde_json::json!({ "url": url }),
             )
             .await
             {
-                Ok(tracks) => {
-                    let videos: Vec<VideoInfo> = tracks.iter().map(Track::to_video).collect();
-                    if !videos.is_empty() {
-                        let _ = tauri::invoke_unit(
-                            "enqueue_many",
-                            &serde_json::json!({ "videos": videos }),
-                        )
-                        .await;
-                    }
-                }
+                Ok(t) => t,
+                Err(e) => return self.error.set(Some(e)),
+            };
+            let videos: Vec<VideoInfo> = tracks.iter().map(Track::to_video).collect();
+            if videos.is_empty() {
+                return flash(self.notice, "Playlist has no playable tracks".into());
+            }
+            let total = videos.len();
+            match tauri::invoke::<_, usize>(
+                "enqueue_many",
+                &serde_json::json!({ "videos": videos }),
+            )
+            .await
+            {
+                Ok(added) => flash(
+                    self.notice,
+                    format!("Added {added} of {total} tracks to the queue"),
+                ),
                 Err(e) => self.error.set(Some(e)),
             }
+            queue.refresh();
         });
     }
 }

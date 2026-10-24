@@ -25,6 +25,8 @@ pub struct PlayerStore {
     /// of audio-only. While on, the rodio engine is paused and the iframe (with
     /// its native controls) is the player.
     pub video_mode: RwSignal<bool>,
+    /// True when entering video mode paused rodio, so leaving it resumes.
+    paused_for_video: RwSignal<bool>,
     /// Live unlisten handles, kept alive for the app's lifetime (stored in a
     /// signal so the store stays `Copy`). Dropped on `dispose`.
     unlisteners: StoredValue<Vec<tauri::Unlisten>>,
@@ -38,6 +40,7 @@ impl PlayerStore {
             last_error: RwSignal::new(None),
             downloading: RwSignal::new(None),
             video_mode: RwSignal::new(false),
+            paused_for_video: RwSignal::new(false),
             unlisteners: StoredValue::new(Vec::new()),
             started: RwSignal::new(false),
         }
@@ -53,16 +56,32 @@ impl PlayerStore {
 
     /// Toggle video mode. Turning it on pauses the rodio audio engine (if
     /// playing) so the embedded YouTube player is the only audio source; the
-    /// iframe handles its own playback. Turning it off pauses the iframe (it
-    /// unmounts) — the user resumes audio via the transport bar.
+    /// iframe handles its own playback. Turning it off unmounts the iframe and
+    /// resumes rodio if (and only if) entering video mode is what paused it.
     pub fn toggle_video_mode(self) {
         let next = !self.video_mode.get_untracked();
         self.video_mode.set(next);
-        if next && self.is_playing() {
-            // Pause rodio so we don't double up with the iframe's audio.
+        if next {
             // `play_or_pause` toggles; calling it while playing pauses.
+            let playing = self.is_playing();
+            self.paused_for_video.set(playing);
+            if playing {
+                self.fire("play_or_pause", serde_json::json!({}));
+            }
+        } else if self.paused_for_video.get_untracked() && self.is_paused() {
+            self.paused_for_video.set(false);
             self.fire("play_or_pause", serde_json::json!({}));
         }
+    }
+
+    /// Pull the current snapshot from the backend (first paint, and resync after
+    /// the window regains focus).
+    pub fn resync(self) {
+        spawn_local(async move {
+            if let Ok(snap) = tauri::invoke_no_args::<Snapshot>("get_snapshot").await {
+                self.snapshot.set(snap);
+            }
+        });
     }
 
     /// Subscribe to backend snapshot + audio events and prime the first
@@ -127,10 +146,8 @@ impl PlayerStore {
                 .await
             );
 
-            // Prime with the current snapshot in case the first emit raced.
-            if let Ok(snap) = tauri::invoke_no_args::<Snapshot>("get_snapshot").await {
-                store.snapshot.set(snap);
-            }
+            // Prime with the current snapshot (the backend emits only on change).
+            store.resync();
         });
     }
 

@@ -1,10 +1,12 @@
 //! Queue panel: playlist-URL loader, current-track banner, up-next list.
 
 use leptos::prelude::*;
-use lucide_leptos::{LayoutGrid, List, ListMusic, Music, Pause, Play, SkipBack, SkipForward, Trash2};
+use lucide_leptos::{
+    LayoutGrid, List, ListMusic, Music, Pause, Play, SkipBack, SkipForward, Trash2,
+};
 
-use super::Marquee;
-use crate::format::{track_subtitle, yt_thumbnail};
+use super::{confirm, Marquee};
+use crate::format::{hero_label, track_subtitle, yt_thumbnail};
 use crate::stores::use_stores;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,15 +25,19 @@ pub fn QueuePanel() -> impl IntoView {
         queue.refresh();
     });
 
-    // Eyebrow reflects real playback state, not just "this is the current track".
+    // Eyebrow reflects real playback state *of this track*: the engine may be on
+    // a different one (e.g. a resumed track), in which case this is merely next.
     let current_eyebrow = move || {
-        if player.is_playing() {
-            "Now playing"
-        } else if player.is_paused() {
-            "Paused"
-        } else {
-            "Up next"
-        }
+        queue.current.with(|c| {
+            player.snapshot.with(|s| {
+                hero_label(
+                    s.is_playing(),
+                    s.is_paused(),
+                    &s.title,
+                    c.as_ref().map(|t| t.title.as_str()),
+                )
+            })
+        })
     };
 
     // Now-playing title/artist as reactive strings for the hero marquee.
@@ -160,7 +166,14 @@ pub fn QueuePanel() -> impl IntoView {
                                 <LayoutGrid attr:width="16" attr:height="16" />
                             </button>
                         </div>
-                        <button class="btn btn--sm btn--ghost" on:click=move |_| queue.clear()>
+                        <button
+                            class="btn btn--sm btn--ghost"
+                            on:click=move |_| {
+                                if confirm("Clear all upcoming tracks?") {
+                                    queue.clear();
+                                }
+                            }
+                        >
                             <Trash2 attr:width="16" attr:height="16" />
                             "Clear"
                         </button>
@@ -175,10 +188,15 @@ pub fn QueuePanel() -> impl IntoView {
                     view_mode.get() != ViewMode::Grid || queue.tracks.with(Vec::is_empty)
                 }
             >
+                // Keyed by video id (the queue rejects duplicates), so removing a
+                // row doesn't re-create every row after it. Indices are resolved
+                // at click time.
                 <For
-                    each=move || { queue.tracks.get().into_iter().enumerate().collect::<Vec<_>>() }
-                    key=move |(i, t)| format!("g-{}-{i}", t.video_id)
-                    children=move |(i, t)| {
+                    each=move || queue.tracks.get()
+                    key=|t| format!("g-{}", t.video_id)
+                    children=move |t| {
+                        let vid_play = t.video_id.clone();
+                        let vid_remove = t.video_id.clone();
                         let title = t.title.clone();
                         let title_attr = t.title.clone();
                         let sub = track_subtitle(&t.uploader, t.duration);
@@ -201,14 +219,22 @@ pub fn QueuePanel() -> impl IntoView {
                                         <button
                                             class="btn btn--icon btn--primary"
                                             aria-label="Play"
-                                            on:click=move |_| queue.play_at(i)
+                                            on:click=move |_| {
+                                                if let Some(i) = queue.index_of(&vid_play) {
+                                                    queue.play_at(i);
+                                                }
+                                            }
                                         >
                                             <Play attr:width="18" attr:height="18" />
                                         </button>
                                         <button
                                             class="btn btn--icon btn--ghost"
                                             aria-label="Remove from queue"
-                                            on:click=move |_| queue.remove_at(i)
+                                            on:click=move |_| {
+                                                if let Some(i) = queue.index_of(&vid_remove) {
+                                                    queue.remove_at(i);
+                                                }
+                                            }
                                         >
                                             <Trash2 attr:width="18" attr:height="18" />
                                         </button>
@@ -231,23 +257,43 @@ pub fn QueuePanel() -> impl IntoView {
                 }
             >
                 <For
-                    each=move || { queue.tracks.get().into_iter().enumerate().collect::<Vec<_>>() }
-                    key=move |(i, t)| format!("{}-{i}", t.video_id)
-                    children=move |(i, t)| {
+                    each=move || queue.tracks.get()
+                    key=|t| t.video_id.clone()
+                    children=move |t| {
+                        let vid_play = t.video_id.clone();
+                        let vid_remove = t.video_id.clone();
+                        let vid_index = t.video_id.clone();
                         let title = t.title.clone();
                         let sub = track_subtitle(&t.uploader, t.duration);
                         let thumb = yt_thumbnail(&t.video_id);
                         view! {
                             <li class="row">
-                                <button class="row__click" on:click=move |_| queue.play_at(i)>
-                                    <span class="row__index">{i + 1}</span>
+                                <button
+                                    class="row__click"
+                                    on:click=move |_| {
+                                        if let Some(i) = queue.index_of(&vid_play) {
+                                            queue.play_at(i);
+                                        }
+                                    }
+                                >
+                                    <span class="row__index">
+                                        {move || {
+                                            queue
+                                                .tracks
+                                                .with(|ts| {
+                                                    ts.iter()
+                                                        .position(|x| x.video_id == vid_index)
+                                                        .map_or(0, |i| i + 1)
+                                                })
+                                        }}
+                                    </span>
                                     {match thumb {
                                         Some(src) => {
                                             view! { <img class="thumb-sm" src=src alt="" /> }.into_any()
                                         }
                                         None => {
                                             view! {
-                                                <div class="thumb-sm" style="display:flex;align-items:center;justify-content:center">
+                                                <div class="thumb-sm thumb-sm--ph">
                                                     <Music attr:width="16" attr:height="16" />
                                                 </div>
                                             }
@@ -262,7 +308,11 @@ pub fn QueuePanel() -> impl IntoView {
                                 <button
                                     class="btn btn--icon-sm btn--ghost"
                                     aria-label="Remove from queue"
-                                    on:click=move |_| queue.remove_at(i)
+                                    on:click=move |_| {
+                                        if let Some(i) = queue.index_of(&vid_remove) {
+                                            queue.remove_at(i);
+                                        }
+                                    }
                                 >
                                     <Trash2 attr:width="16" attr:height="16" />
                                 </button>

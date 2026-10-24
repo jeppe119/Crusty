@@ -4,6 +4,7 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use super::flash;
 use crate::tauri;
 use crate::types::{QueueDto, Track, VideoInfo};
 
@@ -80,7 +81,7 @@ impl QueueStore {
             {
                 Ok(added) => {
                     if !added {
-                        self.notice.set(Some("Already in queue".into()));
+                        flash(self.notice, "Already in queue".into());
                     }
                 }
                 Err(e) => self.error.set(Some(e)),
@@ -123,13 +124,18 @@ impl QueueStore {
         self.notice.set(None);
         self.error.set(None);
         spawn_local(async move {
-            match tauri::invoke::<_, usize>("enqueue_many", &serde_json::json!({ "videos": videos }))
-                .await
+            match tauri::invoke::<_, usize>(
+                "enqueue_many",
+                &serde_json::json!({ "videos": videos }),
+            )
+            .await
             {
                 Ok(count) => {
                     if count < total {
-                        self.notice
-                            .set(Some(format!("Added {count} of {total} (skipped duplicates)")));
+                        flash(
+                            self.notice,
+                            format!("Added {count} of {total} (skipped duplicates)"),
+                        );
                     }
                 }
                 Err(e) => self.error.set(Some(e)),
@@ -145,6 +151,14 @@ impl QueueStore {
             serde_json::json!({ "index": index }),
             true,
         );
+    }
+
+    /// Current position of `video_id` among the upcoming tracks, if queued. Lets
+    /// rows be keyed by id (stable identity) while the backend stays index-based.
+    /// ponytail: O(n) scan per call; fine for a few hundred rows.
+    pub fn index_of(self, video_id: &str) -> Option<usize> {
+        self.tracks
+            .with_untracked(|ts| ts.iter().position(|t| t.video_id == video_id))
     }
 
     /// Clear all upcoming tracks (keeps the current track), then refresh.
@@ -191,9 +205,11 @@ impl QueueStore {
         self.error.set(None);
         self.notice.set(None);
         spawn_local(async move {
-            if let Err(e) =
-                tauri::invoke_unit("remove_from_history", &serde_json::json!({ "index": index }))
-                    .await
+            if let Err(e) = tauri::invoke_unit(
+                "remove_from_history",
+                &serde_json::json!({ "index": index }),
+            )
+            .await
             {
                 self.error.set(Some(e));
             }
@@ -233,8 +249,10 @@ impl QueueStore {
             {
                 Ok(added) => {
                     let plural = if added == 1 { "" } else { "s" };
-                    self.notice
-                        .set(Some(format!("Added {added} track{plural} from playlist")));
+                    flash(
+                        self.notice,
+                        format!("Added {added} track{plural} from playlist"),
+                    );
                 }
                 Err(e) => self.error.set(Some(e)),
             }

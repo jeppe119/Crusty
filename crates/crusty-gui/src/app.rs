@@ -11,7 +11,7 @@ use crate::components::{
     AccountPicker, Feed, HeaderSearch, History, PlayerBar, QueuePanel, Search, Settings, VideoStage,
 };
 use crate::keyboard::{resolve_key, KeyAction, KeyLike, KeyState, Tab, Target, SHORTCUTS};
-use crate::stores::{logo_src, provide_stores, use_stores};
+use crate::stores::provide_stores;
 use crate::theme::init_theme;
 
 #[component]
@@ -63,6 +63,8 @@ pub fn App() -> impl IntoView {
             detail_open: stores.feed.open.with_untracked(Option::is_some),
             video_active: stores.player.video_mode.get_untracked(),
             can_go_back: previous_tab.get_untracked() != tab.get_untracked(),
+            menu_open: stores.auth.menu_open.get_untracked()
+                || stores.settings.menu_open.get_untracked(),
         };
         let action = resolve_key(&like, state);
         if action.handled() {
@@ -90,11 +92,28 @@ pub fn App() -> impl IntoView {
             KeyAction::ToggleHelp => help_open.update(|o| *o = !*o),
             KeyAction::CloseHelp => help_open.set(false),
             KeyAction::ClosePlaylistDetail => stores.feed.close_playlist(),
-            KeyAction::GoBack => tab.set(previous_tab.get_untracked()),
+            KeyAction::CloseMenu => {
+                stores.auth.menu_open.set(false);
+                stores.settings.menu_open.set(false);
+            }
+            KeyAction::GoBack => {
+                // One step back, then nothing to go back to (no ping-pong).
+                let back = previous_tab.get_untracked();
+                tab.set(back);
+                previous_tab.set(back);
+            }
         }
     };
 
     window_event_listener(leptos::ev::keydown, on_keydown);
+
+    // Re-pull authoritative state whenever the window regains focus. WebKitGTK
+    // can throttle or suspend the webview while it is unfocused/hidden (tray),
+    // so pushed snapshots may be stale or lost by the time the user looks again.
+    window_event_listener(leptos::ev::focus, move |_| {
+        stores.player.resync();
+        stores.queue.refresh();
+    });
 
     view! {
         <Title text="Crusty" />
@@ -172,19 +191,6 @@ fn Sidebar(tab: ReadSignal<Tab>, select_tab: Callback<Tab>) -> impl IntoView {
 
     view! {
         <aside class="sidebar">
-            // Brand block (logo + name). Hidden entirely when the user picks the
-            // "Hidden" logo option, so Library/Discover sit at the top.
-            <Show when=move || logo_src(&use_stores().settings.logo.get()).is_some()>
-                <div class="sidebar__brand">
-                    <img
-                        class="sidebar__logo"
-                        src=move || logo_src(&use_stores().settings.logo.get()).unwrap_or_default()
-                        alt=""
-                    />
-                    "Crusty"
-                </div>
-            </Show>
-
             <div class="sidebar__group-label">"Library"</div>
             <button class=move || nav_class(Tab::Queue) on:click=move |_| select_tab.run(Tab::Queue)>
                 <ListMusic attr:width="18" attr:height="18" />

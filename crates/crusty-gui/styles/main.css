@@ -173,35 +173,6 @@ ul {
     overflow: visible;
 }
 
-.sidebar__brand {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0;
-    padding: 0 0.75rem 0.5rem;
-    font-weight: 800;
-    font-size: 1.15rem;
-    letter-spacing: -0.01em;
-    text-align: center;
-}
-.sidebar__brand svg {
-    color: var(--primary);
-}
-.sidebar__logo {
-    /* Big square mascot (the PNG is a trimmed 1:1 square). Explicit equal
-     * width/height + contain shows the whole figure with no clipping. */
-    width: 280px;
-    height: 280px;
-    object-fit: contain;
-    display: block;
-    flex-shrink: 0;
-    /* Trim the PNG's internal top/bottom whitespace so it sits near the top and
-     * the name tucks under it (negative margins only affect surrounding layout,
-     * not the rendered image — no clipping). */
-    margin-top: -2rem;
-    margin-bottom: -2rem;
-}
-
 .sidebar__group-label {
     font-size: 0.68rem;
     font-weight: 700;
@@ -462,12 +433,6 @@ ul {
 .row:hover {
     background: var(--bg-3);
 }
-/* Keyboard cursor selection (j/k). A left accent bar + subtle fill so it reads
- * distinctly from hover. */
-.row--selected {
-    background: color-mix(in srgb, var(--primary) 14%, var(--bg-3));
-    box-shadow: inset 3px 0 0 0 var(--primary);
-}
 .row__index {
     width: 1.4rem;
     text-align: right;
@@ -623,16 +588,6 @@ ul {
 }
 .field .input {
     flex: 1;
-}
-/* Compact search/URL bar: left-aligned, width-constrained (not full-page), with
- * its controls (button, inline toggle) sitting beside the input on one row. */
-.field--compact {
-    align-items: center;
-    flex-wrap: wrap;
-    max-width: 720px;
-}
-.field--compact .input {
-    flex: 1 1 320px;
 }
 /* The music-only toggle when it lives inline in the search bar. */
 .toggle-row--inline {
@@ -1254,6 +1209,24 @@ dialog.modal::backdrop {
 }
 .thumb-sm--round {
     border-radius: 999px;
+}
+/* Icon placeholder when a track has no thumbnail. */
+.thumb-sm--ph {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Library grid body: a vertical stack of carousels that scrolls in the panel. */
+.library-scroll {
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    padding-bottom: 0.5rem;
+}
+.playlist-detail__title {
+    margin: 0.25rem 0 0.5rem;
 }
 
 /* The "now playing" highlighted row (pill with shadow), XD-style. */

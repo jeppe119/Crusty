@@ -3,6 +3,7 @@
 use leptos::prelude::*;
 use lucide_leptos::{Clock, LayoutGrid, List, Music, Play, Trash2};
 
+use super::confirm;
 use crate::format::{track_subtitle, yt_thumbnail};
 use crate::stores::use_stores;
 
@@ -57,7 +58,14 @@ pub fn History() -> impl IntoView {
                                 <LayoutGrid attr:width="16" attr:height="16" />
                             </button>
                         </div>
-                        <button class="btn btn--sm btn--ghost" on:click=move |_| queue.clear_history()>
+                        <button
+                            class="btn btn--sm btn--ghost"
+                            on:click=move |_| {
+                                if confirm("Clear your listening history?") {
+                                    queue.clear_history();
+                                }
+                            }
+                        >
                             <Trash2 attr:width="16" attr:height="16" />
                             "Clear"
                         </button>
@@ -65,6 +73,8 @@ pub fn History() -> impl IntoView {
                 </div>
             </Show>
 
+            // Rows are keyed by (video id, position): history may legitimately
+            // contain the same track more than once, so the id alone isn't unique.
             // Grid view (grid mode only).
             <div
                 class="grid"
@@ -140,7 +150,7 @@ pub fn History() -> impl IntoView {
                                         }
                                         None => {
                                             view! {
-                                                <div class="thumb-sm" style="display:flex;align-items:center;justify-content:center">
+                                                <div class="thumb-sm thumb-sm--ph">
                                                     <Music attr:width="16" attr:height="16" />
                                                 </div>
                                             }

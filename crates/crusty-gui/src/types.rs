@@ -159,12 +159,6 @@ pub struct MixPlaylist {
 pub struct Prefs {
     pub decorations: bool,
     pub theme: String,
-    #[serde(default = "default_logo")]
-    pub logo: String,
-}
-
-fn default_logo() -> String {
-    "mascot".to_string()
 }
 
 impl Default for Prefs {
@@ -172,7 +166,6 @@ impl Default for Prefs {
         Self {
             decorations: true,
             theme: "matugen".to_string(),
-            logo: default_logo(),
         }
     }
 }

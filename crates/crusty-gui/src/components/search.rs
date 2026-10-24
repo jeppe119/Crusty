@@ -367,10 +367,7 @@ fn FromLibrary() -> impl IntoView {
                                     <button
                                         class="cover-card"
                                         aria-label=aria
-                                        on:click=move |_| {
-                                            feed.add_playlist_to_queue(url.clone());
-                                            queue.refresh();
-                                        }
+                                        on:click=move |_| feed.add_playlist_to_queue(url.clone(), queue)
                                     >
                                         <div class="cover-card__art">
                                             {match thumb {

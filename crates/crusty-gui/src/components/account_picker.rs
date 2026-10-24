@@ -3,6 +3,7 @@
 use leptos::prelude::*;
 use lucide_leptos::{CircleCheck, CircleUserRound, LogOut};
 
+use super::restore_focus_on_close;
 use crate::stores::use_stores;
 use crate::types::BrowserAccount;
 
@@ -17,6 +18,8 @@ pub fn AccountPicker() -> impl IntoView {
     // Open state lives in the store so the global keyboard handler (`o` / Esc)
     // can drive the same dropdown.
     let open = auth.menu_open;
+    let trigger = NodeRef::<leptos::html::Button>::new();
+    restore_focus_on_close(open, trigger);
 
     let label = move || {
         auth.current
@@ -34,6 +37,7 @@ pub fn AccountPicker() -> impl IntoView {
     view! {
         <div class="dropdown">
             <button
+                node_ref=trigger
                 class="btn btn--sm btn--ghost"
                 aria-label="Account menu"
                 aria-haspopup="true"
@@ -94,7 +98,7 @@ pub fn AccountPicker() -> impl IntoView {
                                         key=|a| format!("{}-{}", a.browser, a.profile)
                                         children=move |a| {
                                             let a_select = a.clone();
-                                            let selected = is_selected(&a);
+                                            let a_check = a.clone();
                                             let sub = format!("{} · {}", a.browser, a.profile);
                                             view! {
                                                 <li class="row">
@@ -111,12 +115,14 @@ pub fn AccountPicker() -> impl IntoView {
                                                             </p>
                                                             <p class="row__sub">{sub}</p>
                                                         </div>
-                                                        {selected
-                                                            .then(|| {
-                                                                view! {
-                                                                    <CircleCheck attr:width="18" attr:height="18" />
-                                                                }
-                                                            })}
+                                                        {move || {
+                                                            is_selected(&a_check)
+                                                                .then(|| {
+                                                                    view! {
+                                                                        <CircleCheck attr:width="18" attr:height="18" />
+                                                                    }
+                                                                })
+                                                        }}
                                                     </button>
                                                 </li>
                                             }
