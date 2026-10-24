@@ -4,6 +4,100 @@ Non-blocking items logged during the `crusty-core` extraction (see
 `CRUSTY_CORE_EXTRACTION_PLAN.md`). CRITICAL/HIGH findings were fixed in-phase;
 the items below are MEDIUM/LOW and deferred.
 
+## GUI backlog — status after the 2026-10-24 cleanup pass
+
+Every GUI item in the sections below was re-verified against the code on 2026-10-24. **This
+section is the current truth**; the per-phase sections underneath are history and may still
+list items as open that are closed here. Test counts now: crusty-core 88, crusty_gui_lib 85
+(+1 ignored), crusty-yt 30, frontend (`cd crates/crusty-gui && cargo test`) 35.
+
+### NEW — UI desyncs / freezes while the window is unfocused (Hyprland, WebKitGTK 2.54)
+Not previously logged. Reported: the GUI stops updating while another window has focus and is
+out of sync when focus returns. Root cause not pinned yet (needs a repro with the real window).
+Mitigation shipped: the frontend re-pulls `get_snapshot` + `get_queue` on every window `focus`
+event (`src/app.rs`), and the backend no longer emits a snapshot before the webview listens.
+Triage for the next session, in order:
+1. `WEBKIT_DISABLE_DMABUF_RENDERER=1 crusty-gui` — if the freeze disappears it is the WebKitGTK
+   DMA-BUF renderer vs. Hyprland frame-callback scheduling (known class of bug); set the var in
+   `main.rs` before Tauri starts.
+2. Else `WEBKIT_DISABLE_COMPOSITING_MODE=1` (software paint — slow, diagnostic only).
+3. Else check Hyprland `misc:vfr`, and whether the window is on an inactive workspace rather than
+   merely unfocused — WebKitGTK throttles timers/rAF when the surface is unmapped.
+4. If only the *data* is stale on refocus (progress bar jumps) but paint is fine, the snapshot
+   evals were queued; consider pausing emits while `window.is_visible()` is false.
+
+### Fixed in this pass
+Backend (`crates/crusty-gui/src-tauri`):
+- Logging: `tracing` + `tracing-subscriber` (same stack as the TUI); `eprintln!` is gone.
+  Mutex-poison recovery, failed emits, save-on-exit / MPRIS failures and `spawn_blocking` join
+  errors are logged. `run_blocking` returns a generic message to the UI, not the raw `JoinError`.
+- SIGTERM/SIGINT handler (`spawn_signal_handler`) routes through `app.exit(0)` so
+  `RunEvent::Exit` → `save_on_exit` runs on logout / `kill` / Ctrl-C.
+- Download poller: one `PersistenceService` for its lifetime (was one per flush); cache-save
+  errors logged; `poll_downloads` drains every completion per tick (`while let`).
+- Initial snapshot emit removed (nobody is listening yet; the frontend primes via `get_snapshot`).
+- `enqueue` / `enqueue_many` / `play_now` reject non-YouTube URLs up front (`video_to_track` →
+  `Result`, same allow-list as the play path); `enqueue_many` reuses `enqueue_tracks`.
+
+crusty-yt / crusty-core:
+- Extractor sanitizes `title`/`uploader` via `feed::sanitize_text`; profile names `.` / `..`
+  rejected; dead `as_u64` duration fallback removed; yt-dlp failures surface the last `ERROR:`
+  line instead of the first 200 chars of stderr (`yt_dlp_error_line`, +1 test).
+
+Frontend (`crates/crusty-gui/src`):
+- Esc closes an open Settings/Account dropdown before anything else (`KeyState.menu_open`,
+  `KeyAction::CloseMenu`, +1 test); focus returns to the trigger button on close
+  (`components::restore_focus_on_close`). Settings open-state lifted into `SettingsStore`.
+- Esc "go back" is one step — no ping-pong between two tabs.
+- Turning video off resumes rodio if entering video mode is what paused it (`paused_for_video`).
+- Queue hero eyebrow compares the engine title with the current track (`format::hero_label`,
+  +1 test) — "Now playing" no longer shows for a track the engine isn't on.
+- Queue rows keyed by video id (dedup guarantees uniqueness); indices resolved at click time
+  (`QueueStore::index_of`). History keeps positional keys on purpose (duplicates allowed).
+- Clear queue / clear history ask for confirmation (native `confirm`).
+- Notices auto-dismiss after 5s (`stores::flash`); feed "Add all" reports how many tracks were
+  added and refreshes the queue after the enqueue completes; "Updated Xm ago" ticks per minute.
+- Settings store logs IPC failures instead of swallowing them.
+- Theme watch targets the `~/.config/crusty/` directory, so a theme.css created after launch is
+  picked up live; fs capability scope widened to match.
+- "Theme doesn't follow wallpaper changes": root cause was that the Crusty template was never
+  registered with Noctalia (the shell that renders matugen-style templates on this machine);
+  theme.css was a one-off manual matugen run from June. Registered it (`[theme.templates.user.
+  crusty]` in `~/.config/noctalia/templates.toml`, documented in SETUP.md) and added Settings →
+  **Regenerate theme**: backend `regenerate_theme` runs `noctalia msg templates-apply` and waits
+  for theme.css to be rewritten; the frontend then re-reads it and reports the source wallpaper
+  (`theme::reload`, `theme::source_image`, +1 test). Falls back to a plain re-read when Noctalia
+  isn't installed. Crusty never generates colours itself.
+- AccountPicker checkmark is reactive.
+- Sidebar logo removed entirely (brand block, logo picker, `set_logo` command, `Prefs.logo`,
+  `assets/`): it looked bad and the 280px image overflowed the 232px sidebar. Old `prefs.json`
+  files with a `logo` key still load (serde ignores unknown fields).
+- Dead CSS removed (`.row--selected`, `.field--compact`); the thrice-duplicated inline thumbnail
+  placeholder style → `.thumb-sm--ph`; feed inline styles → `.library-scroll`,
+  `.playlist-detail__title`.
+
+### Closed — not a bug / won't fix
+- `save_state` snapshot "under the lock": `EngineController::snapshot()` is a `watch::Receiver`
+  borrow + clone — no I/O, no round-trip. Nothing to move.
+- Poller not stopped on close: `save_on_exit` runs at `RunEvent::Exit` and the process ends right
+  after; a final 100ms tick is harmless (documented on `spawn_download_poller`).
+- Poller awaits the blocking cache write: deliberate — sequential writes keep the newest snapshot
+  last on disk.
+- Feed cache TTL: `init()` already background-refreshes on every launch when a cache exists, so
+  a TTL would never change behaviour.
+- 3.10 named the theme variants `crusty-dark`/`crusty-amber`; they are `crusty-c`/`crusty-v`
+  (corrected in place). 3.13 claimed logo clipping was fixed at 96px; it was not (corrected).
+
+### Still open
+- Shared `PlaybackController` extraction into crusty-core (touches the TUI; own branch).
+- Frontend store tests: the stores are thin IPC wrappers; only the pure helpers (`format`,
+  `keyboard`, `theme`) are tested. Add tests when a store grows real logic.
+- Remaining inline `style=` attributes in `account_picker.rs`, `settings.rs`, `app.rs`
+  (HelpDialog) — cosmetic.
+- The `focus` resync does not listen to `visibilitychange`; add it if the tray re-show path
+  proves insufficient.
+- Root cause of the unfocused freeze (see NEW above).
+
 ## From the Phase F `rust-reviewer` pass (engine + TUI rewire)
 
 - **[MEDIUM] Typed errors instead of `String`** — `crusty-core` engine surfaces
@@ -494,7 +588,7 @@ backend/`Track` schema change**. Feed playlists use their existing `thumbnail_ur
   `overflow:visible`, and `.dropdown__menu` is `z-index:100`.
 - **Settings menu** (sidebar, above the account): `components/settings.rs` + `SettingsStore` +
   backend `prefs.rs` (`get_prefs`/`set_decorations`/`set_theme` → `prefs.json`). Offers a theme
-  picker (matugen / crusty-dark / crusty-amber static `data-theme` variants) and a **Hide title
+  picker (matugen / crusty-c / crusty-v static `data-theme` variants) and a **Hide title
   bar** toggle (`window.set_decorations` — for tiling-WM users), both persisted and re-applied at
   startup (`lib.rs setup`).
 - **Branding:** sidebar now shows the real Crusty mascot (`assets/crusty-logo.png`, 128px, copied
@@ -502,7 +596,7 @@ backend/`Track` schema change**. Feed playlists use their existing `thumbnail_ur
   (`src-tauri/icons/icon.png`, 256px) replacing the placeholder purple box.
 
 ### Notes / follow-ups
-- **[LOW] Theme variants are minimal** — `crusty-dark`/`crusty-amber` only override a few brand
+- **[LOW] Theme variants are minimal** — `crusty-c`/`crusty-v` only override a few brand
   tokens; flesh out full palettes if more themes are wanted. "matugen" remains the default and
   follows the wallpaper bridge.
 - **[LOW] Volume only saved on graceful exit** (tray Quit / MPRIS Quit → `RunEvent::Exit`). A hard
@@ -664,7 +758,9 @@ v1: embedded player, not a download pipeline (keeps UX snappy on slow links).
   (is_valid_video_id in crusty-yt). Safe today; if ever fed unvalidated ids, URL-encode.
 
 ### Other
-- Logo clipping fixed (removed aggressive negative brand margins; logo max-width 96px, normal pad).
+- Logo clipping: the "fixed, max-width 96px" claim here was wrong — the shipped CSS was a 280×280
+  `.sidebar__logo` with `-2rem` block margins, plus an unlogged logo picker (`set_logo`). The logo
+  and picker were removed in the 2026-10-24 cleanup.
 
 ### Phase 3.13 review findings (frontend-reviewer: CHANGES REQUESTED → all addressed)
 

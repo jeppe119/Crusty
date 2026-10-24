@@ -111,6 +111,28 @@ cp config/matugen/templates/crusty/theme.css.tpl ~/.config/matugen/templates/cru
 matugen image <wallpaper> --prefer saturation -m dark
 ```
 
+### Noctalia instead of a hand-run matugen
+
+[Noctalia](https://github.com/noctalia-dev/noctalia-shell) renders matugen-style user templates
+itself on every wallpaper/theme change, so register the same template there and skip matugen:
+
+```bash
+mkdir -p ~/.config/noctalia/templates/crusty
+cp config/matugen/templates/crusty/theme.css.tpl ~/.config/noctalia/templates/crusty/theme.css
+cat >> ~/.config/noctalia/templates.toml <<'TOML'
+
+[theme.templates.user.crusty]
+input_path  = "templates/crusty/theme.css"
+output_path = "$XDG_CONFIG_HOME/crusty/theme.css"
+TOML
+```
+
+No `post_hook`: the GUI watches `~/.config/crusty/` and re-injects on write. Every wallpaper or
+dark/light change renders the file. Settings → **Regenerate theme** runs
+`noctalia msg templates-apply` (re-rendering all your templates from the current palette), then
+re-reads theme.css and shows which wallpaper it came from (the template's `Source image:` header).
+Without Noctalia the button just re-reads whatever your matugen hook last wrote.
+
 `BaseDirectory.Config` (= `3`) is what resolves the read against `~/.config`; the fs-plugin
-scope in `src-tauri/capabilities/default.json` allows `$CONFIG/crusty/theme.css`. Without the
-template the static `main.css` fallbacks apply and nothing breaks.
+scope in `src-tauri/capabilities/default.json` allows `$CONFIG/crusty/theme.css` and watching
+`$CONFIG/crusty`. Without a template the static `main.css` fallbacks apply and nothing breaks.
